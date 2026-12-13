@@ -379,9 +379,17 @@
                     <span class="tool-name">📌 Snap Mode</span>
                     <span class="tool-cost" id="snap-status">Enabled (Grid)</span>
                 </button>
+                <button class="tool-btn" id="btn-overlap" onclick="toggleOverlap()">
+                    <span class="tool-name">🧱 Overlap Mode</span>
+                    <span class="tool-cost" id="overlap-status">Disabled (No overlap)</span>
+                </button>
                 <button class="tool-btn" id="mode-select" onclick="setMode('select', this)">
                     <span class="tool-name">🖱️ Select Mode</span>
-                    <span class="tool-cost">Inspect / Move</span>
+                    <span class="tool-cost">Box-select / drag to move</span>
+                </button>
+                <button class="tool-btn" id="mode-paint" onclick="setMode('paint', this)">
+                    <span class="tool-name">🖌️ Paint Mode</span>
+                    <span class="tool-cost">Drag to place many</span>
                 </button>
                 <button class="tool-btn" id="mode-erase" onclick="setMode('erase', this)">
                     <span class="tool-name">❌ Demolish</span>
@@ -419,23 +427,27 @@
     </div>
 
     <script>
+        // Overlap Mode rules, per building:
+        //   canOverlap       - may be placed on top of another object
+        //   canBeOverlapped  - other objects may be placed on top of it
+        // Placing or moving A onto B is allowed only if A.canOverlap && B.canBeOverlapped.
         const BUILDABLES = {
-            fob_center: { name: 'Forward Operating Base', cost: 30, w: 3, h: 3 },
-            wall_bremer: { name: 'Bremer Wall', cost: 32, w: 1, h: 1 },
-            wall_hesco: { name: 'Hesco Block (Small)', cost: 15, w: 1, h: 1 },
-            wall_hesco_tall: { name: 'Hesco Block (Large)', cost: 22, w: 1, h: 1 },
-            tank_trap: { name: 'Czech Hedgehog', cost: 22, w: 1, h: 1 },
-            razor_wire: { name: 'Barbed Wire', cost: 7, w: 1, h: 2 },
-            door: { name: 'Access Door', cost: 80, w: 1, h: 1, stackable: true },
-            wooden_step: { name: 'Wooden Step', cost: 15, w: 1, h: 1 },
-            bomb_shelter: { name: 'Indirect Fire Shelter', cost: 250, w: 5, h: 5 },
-            bunker: { name: 'Combat Bunker', cost: 200, w: 4, h: 4 },
-            recon_tower: { name: 'Recon Tower', cost: 200, w: 4, h: 4 },
-            mortar: { name: 'Mortar Emplacement', cost: 600, w: 3, h: 3 },
-            oil_drill: { name: 'Oil Drill', cost: 500, w: 3, h: 4 },
-            platform: { name: 'Refuel Station', cost: 200, w: 1, h: 1 },
-            aa_sam: { name: 'Talon 9K-SAM', cost: 650, w: 2, h: 2 },
-            drill_rig: { name: 'Vanguard CIWS', cost: 1200, w: 3, h: 4 }
+            fob_center: { name: 'Forward Operating Base', cost: 30, w: 3, h: 3, canOverlap: false, canBeOverlapped: false },
+            wall_bremer: { name: 'Bremer Wall', cost: 32, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+            wall_hesco: { name: 'Hesco Block (Small)', cost: 15, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+            wall_hesco_tall: { name: 'Hesco Block (Large)', cost: 22, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+            tank_trap: { name: 'Czech Hedgehog', cost: 22, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+            razor_wire: { name: 'Barbed Wire', cost: 7, w: 1, h: 2, canOverlap: true, canBeOverlapped: false },
+            door: { name: 'Access Door', cost: 80, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+            wooden_step: { name: 'Wooden Step', cost: 15, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+            bomb_shelter: { name: 'Indirect Fire Shelter', cost: 250, w: 5, h: 5, canOverlap: false, canBeOverlapped: true },
+            bunker: { name: 'Combat Bunker', cost: 200, w: 4, h: 4, canOverlap: true, canBeOverlapped: true },
+            recon_tower: { name: 'Recon Tower', cost: 200, w: 4, h: 4, canOverlap: false, canBeOverlapped: true },
+            mortar: { name: 'Mortar Emplacement', cost: 600, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
+            oil_drill: { name: 'Oil Drill', cost: 500, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
+            platform: { name: 'Refuel Station', cost: 200, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+            aa_sam: { name: 'Talon 9K-SAM', cost: 650, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
+            drill_rig: { name: 'Vanguard CIWS', cost: 1200, w: 3, h: 4, canOverlap: true, canBeOverlapped: false }
         };
 
         const STACKABLE_TOP_TYPES = ['wall_hesco', 'wall_hesco_tall', 'door'];
@@ -453,10 +465,15 @@
         let snapMode = true;
         let currentRotation = 0;
         let structures = [];
-        let selectedStructure = null;
-        let isDraggingStructure = false;
-        let dragOffsetX = 0;
-        let dragOffsetY = 0;
+        let selectedStructures = [];
+        let isMarquee = false;
+        let marqueeStartX = 0, marqueeStartY = 0, marqueeEndX = 0, marqueeEndY = 0;
+        let marqueeScreenX = 0, marqueeScreenY = 0;
+        let marqueeAdditive = false;
+        let isDraggingGroup = false, groupMoved = false, groupClicked = null;
+        let groupStartX = 0, groupStartY = 0, groupDx = 0, groupDy = 0;
+        let groupScreenX = 0, groupScreenY = 0;
+        let groupOrigins = [];
 
         let mouseCanvasX = 0;
         let mouseCanvasY = 0;
@@ -495,14 +512,31 @@
                     currentRotation = Math.round(normRot / 90) * 90;
                 }
 
-                if (selectedStructure) {
-                    selectedStructure.rotation = currentRotation;
-                    selectedStructure.x = Math.round(selectedStructure.x);
-                    selectedStructure.y = Math.round(selectedStructure.y);
-                }
+                selectedStructures.forEach(st => {
+                    let r = (((st.rotation || 0) % 360) + 360) % 360;
+                    st.rotation = (Math.round(r / 90) * 90) % 360;
+                    st.x = Math.round(st.x);
+                    st.y = Math.round(st.y);
+                });
             } else {
                 btn.classList.remove('active');
                 status.innerText = 'Disabled (Free)';
+            }
+            draw();
+        }
+
+        let allowOverlap = false;
+
+        function toggleOverlap() {
+            allowOverlap = !allowOverlap;
+            const btn = document.getElementById('btn-overlap');
+            const status = document.getElementById('overlap-status');
+            if (allowOverlap) {
+                btn.classList.add('active');
+                status.innerText = 'Enabled (Stackable)';
+            } else {
+                btn.classList.remove('active');
+                status.innerText = 'Disabled (No overlap)';
             }
             draw();
         }
@@ -524,86 +558,190 @@
             return x >= b.x - eps && (x + w) <= (b.x + b.w + eps) && y >= b.y - eps && (y + h) <= (b.y + b.h + eps);
         }
 
+        // Overlap Mode: may a structure of type topType sit on one of type baseType?
+        function canStack(topType, baseType) {
+            const top = BUILDABLES[topType], base = BUILDABLES[baseType];
+            return !!(top && base && top.canOverlap && base.canBeOverlapped);
+        }
+
+        // True if something at (x,y,w,h,type) collides with structure s (stacking exceptions included)
+        function conflictsWith(x, y, w, h, type, s) {
+            let buffer = snapMode ? 0 : 0.2;
+            let b = getStructureBounds(s);
+            let intersects = !(
+                (x + w - buffer) <= b.x ||
+                (x + buffer) >= (b.x + b.w) ||
+                (y + h - buffer) <= b.y ||
+                (y + buffer) >= (b.y + b.h)
+            );
+            if (!intersects) return false;
+
+            if (type === 'door' && (s.type === 'wall_hesco' || s.type === 'wall_hesco_tall' || s.type === 'wooden_step')) {
+                if (Math.abs(s.x - x) < 0.5 && Math.abs(s.y - y) < 0.5 && Math.abs(b.w - w) < 0.1 && Math.abs(b.h - h) < 0.1) {
+                    return false;
+                }
+            }
+
+            if (STACKABLE_TOP_TYPES.includes(type) && STACKABLE_BASE_TYPES.includes(s.type)) {
+                if (isWithinBounds(x, y, w, h, b)) {
+                    return false;
+                }
+            }
+
+            // Overlap Mode: any overlap is fine as long as the placed object may sit on this one
+            if (allowOverlap && canStack(type, s.type)) return false;
+
+            return true;
+        }
+
+        // excludeObj may be a single structure or an array of structures to ignore
         function checkOverlap(x, y, w, h, type, excludeObj = null) {
             if (x < 0 || y < 0 || x + w > COLS || y + h > ROWS) return true;
-            
-            let buffer = snapMode ? 0 : 0.2;
+			
+											
 
             return structures.some(s => {
-                if (s === excludeObj) return false;
-                let b = getStructureBounds(s);
-                let intersects = !(
-                    (x + w - buffer) <= b.x || 
-                    (x + buffer) >= (b.x + b.w) || 
-                    (y + h - buffer) <= b.y || 
-                    (y + buffer) >= (b.y + b.h)
-                );
-                if (!intersects) return false;
-
-                if (type === 'door' && (s.type === 'wall_hesco' || s.type === 'wall_hesco_tall' || s.type === 'wooden_step')) {
-                    if (Math.abs(s.x - x) < 0.5 && Math.abs(s.y - y) < 0.5 && Math.abs(b.w - w) < 0.1 && Math.abs(b.h - h) < 0.1) {
-                        return false;
-                    }
-                }
-
-                if (STACKABLE_TOP_TYPES.includes(type) && STACKABLE_BASE_TYPES.includes(s.type)) {
-                    if (isWithinBounds(x, y, w, h, b)) {
-                        return false;
-                    }
-                }
-
-                return true;
+                if (Array.isArray(excludeObj) ? excludeObj.includes(s) : s === excludeObj) return false;
+                return conflictsWith(x, y, w, h, type, s);
             });
+        }
+												   
+											   
+											   
+				  
+											  
+
+        // Validates the current selection in its tentative position/rotation as one group.
+        // Each member must fit the grid and clear everything outside the selection; with
+        // checkPairs (rotation) members must also not collide with each other.
+        function selectionLayoutValid(checkPairs) {
+            for (const st of selectedStructures) {
+                let b = getStructureBounds(st);
+                if (checkOverlap(b.x, b.y, b.w, b.h, st.type, selectedStructures)) return false;
+            }
+            if (checkPairs && !allowOverlap) {
+                for (let i = 0; i < selectedStructures.length; i++) {
+                    for (let j = i + 1; j < selectedStructures.length; j++) {
+                        let a = selectedStructures[i], c = selectedStructures[j];
+                        let ab = getStructureBounds(a), cb = getStructureBounds(c);
+                        if (conflictsWith(ab.x, ab.y, ab.w, ab.h, a.type, c) &&
+                            conflictsWith(cb.x, cb.y, cb.w, cb.h, c.type, a)) return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        let lastTool = null;
+        let lastPaintX = null, lastPaintY = null;
+        let lastPlacedX = null, lastPlacedY = null;
+					 
+				 
+
+        function placeAt(gridX, gridY) {
+            if (!BUILDABLES[currentTool]) return false;
+            let placeX = snapMode ? Math.floor(gridX) : gridX;
+            let placeY = snapMode ? Math.floor(gridY) : gridY;
+            let tempObj = { type: currentTool, rotation: currentRotation, x: placeX, y: placeY };
+            let b = getStructureBounds(tempObj);
+            if (checkOverlap(b.x, b.y, b.w, b.h, currentTool)) return false;
+            structures.push({ x: placeX, y: placeY, type: currentTool, rotation: currentRotation });
+            updateStats();
+            return true;
+        }
+
+        // Places along the path from the last painted spot to the current mouse position
+        function paintTo(gx, gy) {
+            let placed = false;
+            if (snapMode) {
+                let cx = Math.floor(gx), cy = Math.floor(gy);
+                let fx = lastPaintX === null ? cx : lastPaintX;
+                let fy = lastPaintY === null ? cy : lastPaintY;
+                let steps = Math.max(Math.abs(cx - fx), Math.abs(cy - fy), 1);
+                let sb = getStructureBounds({ type: currentTool, rotation: currentRotation, x: 0, y: 0 });
+                let spacing = Math.max(sb.w, sb.h);
+                for (let i = 1; i <= steps; i++) {
+                    let x = Math.round(fx + (cx - fx) * i / steps);
+                    let y = Math.round(fy + (cy - fy) * i / steps);
+                    // With overlap on, nothing blocks repeats, so space placements one footprint apart
+                    if (allowOverlap && lastPlacedX !== null &&
+                        Math.max(Math.abs(x - lastPlacedX), Math.abs(y - lastPlacedY)) < spacing) continue;
+                    if (placeAt(x + 0.5, y + 0.5)) { placed = true; lastPlacedX = x; lastPlacedY = y; }
+                }
+                lastPaintX = cx;
+                lastPaintY = cy;
+            } else {
+                // Free mode: only place once the mouse has moved at least one object-size away
+                let def = BUILDABLES[currentTool];
+                let spacing = Math.max(def.w || 1, def.h || 1);
+                if (lastPaintX === null || Math.hypot(gx - lastPaintX, gy - lastPaintY) >= spacing) {
+                    placed = placeAt(gx, gy);
+                    if (placed) { lastPaintX = gx; lastPaintY = gy; }
+                }
+            }
+            return placed;
         }
 
         function selectTool(id, element) {
             currentTool = id;
-            currentMode = 'build';
-            selectedStructure = null;
+            lastTool = id;
+            if (currentMode !== 'paint') currentMode = 'build';   // stay in paint mode if it's on
+            selectedStructures = [];
             document.querySelectorAll('sidebar .tool-btn').forEach(btn => {
-                if(btn.id !== 'btn-snap') btn.classList.remove('active');
+                if (btn.id !== 'btn-snap' && btn.id !== 'btn-overlap' && btn.id !== 'mode-paint') btn.classList.remove('active');
             });
-            if(element) element.classList.add('active');
+            if (element) element.classList.add('active');
             draw();
         }
 
         function setMode(mode, element) {
             currentMode = mode;
-            if (mode === 'select') {
+            selectedStructures = [];
+								   
+										 
+            document.querySelectorAll('sidebar .tool-btn').forEach(btn => {
+                if (btn.id === 'btn-snap' || btn.id === 'btn-overlap') return;
+                if (mode === 'paint' && btn.dataset.id) return;   // keep the chosen building highlighted
+                btn.classList.remove('active');
+            });
+            if (mode === 'paint') {
+                if (!currentTool) currentTool = lastTool || 'fob_center';
+                lastTool = currentTool;
+                let toolBtn = document.querySelector(`sidebar .tool-btn[data-id="${currentTool}"]`);
+                if (toolBtn) toolBtn.classList.add('active');
+            } else {
                 currentTool = null;
-                selectedStructure = null;
-                document.querySelectorAll('sidebar .tool-btn').forEach(btn => {
-                    if(btn.id !== 'btn-snap') btn.classList.remove('active');
-                });
-                if(element) element.classList.add('active');
-            } else if (mode === 'erase') {
-                currentTool = null;
-                document.getElementById('mode-select').classList.remove('active');
-                if(element) element.classList.add('active');
+																				  
+															
             }
+            if (element) element.classList.add('active');
             draw();
         }
 
         window.addEventListener('keydown', (e) => {
+            const tag = e.target && e.target.tagName;
+            if (tag === 'TEXTAREA' || tag === 'INPUT') return;   // don't act while typing (e.g. blueprint box)
+
             if (e.key === 'r' || e.key === 'R') {
                 let step = snapMode ? 90 : 45;
                 currentRotation = (currentRotation + step) % 360;
-                if (selectedStructure) {
-                    let oldRot = selectedStructure.rotation || 0;
-                    selectedStructure.rotation = currentRotation;
-                    let b = getStructureBounds(selectedStructure);
-                    if (checkOverlap(b.x, b.y, b.w, b.h, selectedStructure.type, selectedStructure)) {
-                        selectedStructure.rotation = oldRot;
-                        currentRotation = oldRot;
+                if (selectedStructures.length) {
+                    let oldRots = selectedStructures.map(st => st.rotation || 0);
+                    selectedStructures.forEach((st, i) => { st.rotation = (oldRots[i] + step) % 360; });
+                    if (!selectionLayoutValid(true)) {
+                        selectedStructures.forEach((st, i) => { st.rotation = oldRots[i]; });
+															
+                        currentRotation = (currentRotation - step + 360) % 360;
                     }
                 }
                 draw();
-            } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedStructure) {
-                structures = structures.filter(s => s !== selectedStructure);
-                selectedStructure = null;
+            } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedStructures.length) {
+                const doomed = new Set(selectedStructures);
+                structures = structures.filter(st => !doomed.has(st));
+                selectedStructures = [];
                 updateStats();
                 draw();
-            } else if (selectedStructure && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+            } else if (selectedStructures.length && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
                 e.preventDefault();
                 let step = snapMode ? 1 : 0.25;
                 let dx = 0, dy = 0;
@@ -612,15 +750,16 @@
                 if (e.key === 'ArrowLeft') dx = -step;
                 if (e.key === 'ArrowRight') dx = step;
 
-                let newX = selectedStructure.x + dx;
-                let newY = selectedStructure.y + dy;
-                let b = getStructureBounds(selectedStructure);
-
-                if (!checkOverlap(newX, newY, b.w, b.h, selectedStructure.type, selectedStructure)) {
-                    selectedStructure.x = newX;
-                    selectedStructure.y = newY;
-                    draw();
+                // Move the whole selection; if any member would be blocked, nothing moves
+                selectedStructures.forEach(st => { st.x += dx; st.y += dy; });
+                if (!selectionLayoutValid(false)) {
+                    selectedStructures.forEach(st => { st.x -= dx; st.y -= dy; });
+                } else {
+                    bringSelectionToFront();
+											   
+						   
                 }
+                draw();
             }
         });
 
@@ -636,6 +775,31 @@
             return 0;
         }
 
+        // Whatever was just moved is the one that ended up on top of anything it overlaps
+        function bringSelectionToFront() {
+            if (!selectedStructures.length) return;
+            const chosen = new Set(selectedStructures);
+            structures = [...structures.filter(st => !chosen.has(st)), ...structures.filter(st => chosen.has(st))];
+        }
+
+        function pointInStructure(st, gx, gy) {
+            let b = getStructureBounds(st);
+            return gx >= b.x && gx < b.x + b.w && gy >= b.y && gy < b.y + b.h;
+        }
+
+        // Positions the dragged group at origin + (ddx, ddy). If that is blocked it slides
+        // along one axis if possible, otherwise it stays at the last valid offset.
+        function tryGroupDelta(ddx, ddy) {
+            groupOrigins.forEach(o => { o.st.x = o.x + ddx; o.st.y = o.y + ddy; });
+            return selectionLayoutValid(false);
+        }
+        function moveGroupTo(ddx, ddy) {
+            if (tryGroupDelta(ddx, ddy)) { groupDx = ddx; groupDy = ddy; return; }
+            if (ddx !== groupDx && tryGroupDelta(ddx, groupDy)) { groupDx = ddx; return; }
+            if (ddy !== groupDy && tryGroupDelta(groupDx, ddy)) { groupDy = ddy; return; }
+            tryGroupDelta(groupDx, groupDy);
+        }
+
         function getClickedStructure(gridX, gridY) {
             let matches = structures.filter(s => {
                 let b = getStructureBounds(s);
@@ -644,6 +808,7 @@
 
             if (matches.length === 0) return null;
 
+            matches.reverse();   // later in the list = drawn on top, so it wins ties
             matches.sort((a, b) => getLayerPriority(b.type) - getLayerPriority(a.type));
 
             return matches[0];
@@ -668,11 +833,11 @@
                 let clicked = getClickedStructure(gridX, gridY);
                 if (clicked) {
                     structures = structures.filter(s => s !== clicked);
-                    if (selectedStructure === clicked) selectedStructure = null;
+                    selectedStructures = selectedStructures.filter(st => st !== clicked);
                     updateStats();
                 } else {
                     setMode('select', document.getElementById('mode-select'));
-                    selectedStructure = null;
+                    selectedStructures = [];
                 }
                 draw();
                 return;
@@ -683,53 +848,68 @@
                     let b = getStructureBounds(s);
                     return !(gridX >= b.x && gridX < b.x + b.w && gridY >= b.y && gridY < b.y + b.h);
                 });
-                if (selectedStructure && !structures.includes(selectedStructure)) {
-                    selectedStructure = null;
-                }
+                selectedStructures = selectedStructures.filter(st => structures.includes(st));
+											 
+				 
                 updateStats();
                 draw();
                 return;
             }
 
             if (e.button === 0) {
-                let clicked = null;
-                if (currentTool !== 'door' && currentTool !== 'wall_hesco' && currentTool !== 'wall_hesco_tall') {
-                    clicked = getClickedStructure(gridX, gridY);
-                } else if (currentTool === 'door') {
-                    clicked = structures.find(s => {
-                        let b = getStructureBounds(s);
-                        return s.type === 'door' && gridX >= b.x && gridX < b.x + b.w && gridY >= b.y && gridY < b.y + b.h;
-                    });
-                } else {
-                    clicked = structures.find(s => {
-                        let b = getStructureBounds(s);
-                        return (s.type === 'wall_hesco' || s.type === 'wall_hesco_tall') && gridX >= b.x && gridX < b.x + b.w && gridY >= b.y && gridY < b.y + b.h;
-                    });
-                }
+                if (currentMode === 'select') {
+                    // Shift+drag pans. Otherwise: pressing on a structure grabs it (and the rest of
+                    // the selection if it is part of it) to move; pressing on empty ground draws a box.
+                    if (!e.shiftKey) {
+                        const additive = e.ctrlKey || e.metaKey;
+                        const grabbed = additive ? null :
+                            (selectedStructures.find(st => pointInStructure(st, gridX, gridY)) ||
+                             getClickedStructure(gridX, gridY));
+                        if (grabbed) {
+                            if (!selectedStructures.includes(grabbed)) selectedStructures = [grabbed];
+                            isDraggingGroup = true;
+                            groupMoved = false;
+                            groupClicked = grabbed;
+				 
 
-                if (clicked && (currentMode === 'select' || currentTool === null)) {
-                    selectedStructure = clicked;
-                    currentRotation = clicked.rotation || 0;
-                    isDraggingStructure = true;
-                    dragOffsetX = gridX - clicked.x;
-                    dragOffsetY = gridY - clicked.y;
-                    draw();
-                } else if (!clicked && currentMode === 'select') {
-                    selectedStructure = null;
-                    draw();
-                } else if (currentTool !== null && currentMode === 'build') {
-                    selectedStructure = null;
-                    let def = BUILDABLES[currentTool];
-                    if (def) {
-                        let placeX = snapMode ? Math.floor(gridX) : gridX;
-                        let placeY = snapMode ? Math.floor(gridY) : gridY;
-                        let tempObj = { type: currentTool, rotation: currentRotation, x: placeX, y: placeY };
-                        let b = getStructureBounds(tempObj);
-                        if (!checkOverlap(b.x, b.y, b.w, b.h, currentTool)) {
-                            structures.push({ x: placeX, y: placeY, type: currentTool, rotation: currentRotation });
-                            updateStats();
+																					
+												
+															
+											   
+                            groupStartX = gridX;
+                            groupStartY = gridY;
+                            groupDx = 0;
+                            groupDy = 0;
+                            groupScreenX = e.clientX;
+                            groupScreenY = e.clientY;
+                            groupOrigins = selectedStructures.map(st => ({ st: st, x: st.x, y: st.y }));
+											 
+													  
+							  
+																		  
+																		  
+																											 
+															
+																			 
+																													
+										  
                             draw();
+                        } else {
+                            isMarquee = true;
+                            marqueeAdditive = additive;
+                            marqueeStartX = marqueeEndX = gridX;
+                            marqueeStartY = marqueeEndY = gridY;
+                            marqueeScreenX = e.clientX;
+                            marqueeScreenY = e.clientY;
                         }
+                    }
+                } else if (currentTool !== null && (currentMode === 'build' || currentMode === 'paint')) {
+                    selectedStructures = [];
+                    if (currentMode === 'paint') {
+                        lastPaintX = lastPaintY = lastPlacedX = lastPlacedY = null;
+                        if (paintTo(gridX, gridY)) draw();
+                    } else if (placeAt(gridX, gridY)) {
+                        draw();
                     }
                 }
             }
@@ -745,6 +925,10 @@
             mouseCanvasX = worldX / GRID_SIZE;
             mouseCanvasY = worldY / GRID_SIZE;
 
+            // Show a move cursor over anything that can be grabbed
+            canvas.style.cursor = (currentMode === 'select' && !e.shiftKey &&
+                selectedStructures.some(st => pointInStructure(st, mouseCanvasX, mouseCanvasY))) ? 'move' : '';
+
             if (!isMouseDown) {
                 draw();
                 return;
@@ -752,29 +936,36 @@
 
             const dx = e.clientX - lastMouseX;
             const dy = e.clientY - lastMouseY;
+            const leftDrag = e.buttons === 1 && !e.shiftKey;
 
-            if (e.buttons === 2 || e.buttons === 4 || e.shiftKey || (isMouseDown && !isDraggingStructure && !selectedStructure)) {
-                panX += dx;
-                panY += dy;
+            if (isMarquee && e.buttons === 1) {
+                marqueeEndX = mouseCanvasX;
+                marqueeEndY = mouseCanvasY;
                 draw();
-            } else if (isDraggingStructure && selectedStructure) {
-                let newX = snapMode ? Math.floor(mouseCanvasX - dragOffsetX) : (mouseCanvasX - dragOffsetX);
-                let newY = snapMode ? Math.floor(mouseCanvasY - dragOffsetY) : (mouseCanvasY - dragOffsetY);
-                let tempObj = { type: selectedStructure.type, rotation: selectedStructure.rotation || 0, x: newX, y: newY };
-                let b = getStructureBounds(tempObj);
-                if (!checkOverlap(b.x, b.y, b.w, b.h, selectedStructure.type, selectedStructure)) {
-                    selectedStructure.x = newX;
-                    selectedStructure.y = newY;
+            } else if (isDraggingGroup && e.buttons === 1) {
+                // A small movement threshold keeps a plain click from nudging anything
+                if (!groupMoved && Math.hypot(e.clientX - groupScreenX, e.clientY - groupScreenY) > 4) groupMoved = true;
+                if (groupMoved) {
+                    let ddx = snapMode ? Math.floor(mouseCanvasX) - Math.floor(groupStartX) : mouseCanvasX - groupStartX;
+                    let ddy = snapMode ? Math.floor(mouseCanvasY) - Math.floor(groupStartY) : mouseCanvasY - groupStartY;
+                    moveGroupTo(ddx, ddy);
+											   
                     draw();
                 }
-            } else if (currentMode === 'erase' && e.buttons === 1) {
-                let gx = mouseCanvasX;
-                let gy = mouseCanvasY;
+            } else if (leftDrag && currentMode === 'paint' && currentTool !== null) {
+                paintTo(mouseCanvasX, mouseCanvasY);
+                draw();
+            } else if (leftDrag && currentMode === 'erase') {
                 structures = structures.filter(s => {
                     let b = getStructureBounds(s);
-                    return !(gx >= b.x && gx < b.x + b.w && gy >= b.y && gy < b.y + b.h);
+                    return !(mouseCanvasX >= b.x && mouseCanvasX < b.x + b.w &&
+                             mouseCanvasY >= b.y && mouseCanvasY < b.y + b.h);
                 });
                 updateStats();
+                draw();
+            } else if (e.buttons === 2 || e.buttons === 4 || e.shiftKey || currentMode !== 'select') {
+                panX += dx;
+                panY += dy;
                 draw();
             }
 
@@ -782,9 +973,53 @@
             lastMouseY = e.clientY;
         });
 
-        window.addEventListener('mouseup', () => {
+        window.addEventListener('mouseup', (e) => {
+            if (isDraggingGroup) {
+                if (!groupMoved && groupClicked) {
+                    // plain click on a structure: select just that one
+                    selectedStructures = [groupClicked];
+                    currentRotation = groupClicked.rotation || 0;
+                } else if (groupMoved) {
+                    bringSelectionToFront();
+                }
+                isDraggingGroup = false;
+                groupClicked = null;
+                groupOrigins = [];
+                draw();
+            }
+            if (isMarquee) {
+                const dragged = Math.hypot(e.clientX - marqueeScreenX, e.clientY - marqueeScreenY) > 4;
+                if (dragged) {
+                    const x0 = Math.min(marqueeStartX, marqueeEndX), x1 = Math.max(marqueeStartX, marqueeEndX);
+                    const y0 = Math.min(marqueeStartY, marqueeEndY), y1 = Math.max(marqueeStartY, marqueeEndY);
+                    const hits = structures.filter(st => {
+                        const b = getStructureBounds(st);
+                        return b.x < x1 && b.x + b.w > x0 && b.y < y1 && b.y + b.h > y0;
+                    });
+                    selectedStructures = marqueeAdditive
+                        ? [...new Set([...selectedStructures, ...hits])]
+                        : hits;
+                } else {
+                    // plain click: select the top structure under the cursor (Ctrl/Cmd toggles it)
+                    const clicked = getClickedStructure(marqueeStartX, marqueeStartY);
+                    if (clicked) {
+                        if (marqueeAdditive) {
+                            selectedStructures = selectedStructures.includes(clicked)
+                                ? selectedStructures.filter(st => st !== clicked)
+                                : [...selectedStructures, clicked];
+                        } else {
+                            selectedStructures = [clicked];
+                        }
+                        if (selectedStructures.length === 1) currentRotation = selectedStructures[0].rotation || 0;
+                    } else if (!marqueeAdditive) {
+                        selectedStructures = [];
+                    }
+                }
+                isMarquee = false;
+                draw();
+            }
             isMouseDown = false;
-            isDraggingStructure = false;
+										
         });
 
         canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -851,16 +1086,22 @@
             let rw = w * GRID_SIZE;
             let rh = h * GRID_SIZE;
 
+            // Rotate about the centre of the structure's rotated footprint (the same box
+            // getStructureBounds uses for collisions), so the drawing lands exactly on its hitbox.
+            let fb = getStructureBounds(s);
+            let footCX = (fb.x + fb.w / 2) * GRID_SIZE;
+            let footCY = (fb.y + fb.h / 2) * GRID_SIZE;
+
             ctx.save();
-            if (w !== h) {
-                ctx.translate(px + GRID_SIZE / 2, py + GRID_SIZE / 2);
-                ctx.rotate(rot * Math.PI / 180);
-                ctx.translate(-GRID_SIZE / 2, -GRID_SIZE / 2);
-            } else {
-                ctx.translate(px + rw / 2, py + rh / 2);
-                ctx.rotate(rot * Math.PI / 180);
-                ctx.translate(-rw / 2, -rh / 2);
-            }
+						  
+            ctx.translate(footCX, footCY);
+            ctx.rotate(rot * Math.PI / 180);
+															  
+					
+														
+												
+            ctx.translate(-rw / 2, -rh / 2);
+			 
 
             switch (s.type) {
                 case 'fob_center':
@@ -1115,8 +1356,8 @@
 
             // Draw upright text labels
             ctx.save();
-            let actualCenterX = px + rw / 2;
-            let actualCenterY = py + rh / 2;
+            let actualCenterX = footCX;
+            let actualCenterY = footCY;
             ctx.translate(actualCenterX, actualCenterY);
             ctx.rotate(-rot * Math.PI / 180);
 
@@ -1214,12 +1455,13 @@
             ctx.lineWidth = 2.5;
             ctx.strokeRect(0, 0, COLS * GRID_SIZE, ROWS * GRID_SIZE);
 
+            const selectedSet = new Set(selectedStructures);
             let sortedStructures = [...structures].sort((a, b) => getLayerPriority(a.type) - getLayerPriority(b.type));
 
             sortedStructures.forEach(s => {
                 drawStructure(s, 1.0);
 
-                if (s === selectedStructure) {
+                if (selectedSet.has(s)) {
                     let b = getStructureBounds(s);
                     ctx.strokeStyle = '#38bdf8';
                     ctx.lineWidth = 2.5;
@@ -1228,7 +1470,7 @@
             });
 
             // Preview placement only when actively in build mode with a valid tool selected
-            if (isMouseOverCanvas && currentMode === 'build' && currentTool !== null) {
+            if (isMouseOverCanvas && (currentMode === 'build' || currentMode === 'paint') && currentTool !== null) {
                 let def = BUILDABLES[currentTool];
                 if (def) {
                     let px = snapMode ? Math.floor(mouseCanvasX) : mouseCanvasX;
@@ -1239,6 +1481,20 @@
                         drawStructure(tempObj, 0.5);
                     }
                 }
+            }
+
+            if (isMarquee) {
+                const mx = Math.min(marqueeStartX, marqueeEndX) * GRID_SIZE;
+                const my = Math.min(marqueeStartY, marqueeEndY) * GRID_SIZE;
+                const mw = Math.abs(marqueeEndX - marqueeStartX) * GRID_SIZE;
+                const mh = Math.abs(marqueeEndY - marqueeStartY) * GRID_SIZE;
+                ctx.fillStyle = 'rgba(56, 189, 248, 0.15)';
+                ctx.fillRect(mx, my, mw, mh);
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 1.5 / scale;
+                ctx.setLineDash([6 / scale, 4 / scale]);
+                ctx.strokeRect(mx, my, mw, mh);
+                ctx.setLineDash([]);
             }
 
             ctx.restore();
@@ -1261,7 +1517,7 @@
         function clearGrid() {
             if (confirm("Are you sure you want to clear your FOB layout?")) {
                 structures = [];
-                selectedStructure = null;
+                selectedStructures = [];
                 updateStats();
                 draw();
             }
@@ -1282,7 +1538,7 @@
                 const parsed = JSON.parse(document.getElementById('blueprintCode').value);
                 if (Array.isArray(parsed)) {
                     structures = parsed;
-                    selectedStructure = null;
+                    selectedStructures = [];
                     updateStats();
                     draw();
                     closeExportModal();
