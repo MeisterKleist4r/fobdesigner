@@ -1055,6 +1055,14 @@ function drawStructure(s, alpha = 1.0) {
             ctx.arc(rw/2, rh/2, 12, 0, Math.PI * 2);
             ctx.fill();
             break;
+
+        default:
+            ctx.fillStyle = '#ff21e1';
+            ctx.fillRect(2, 2, rw - 4, rh - 4);
+            ctx.strokeStyle = '#390ec3';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(4, 4, rw - 8, rh - 8);
+            break;
     }
     ctx.restore();
 
