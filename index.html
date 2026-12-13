@@ -300,8 +300,8 @@
             <div class="section-title">Core Setup</div>
             <div class="tool-grid">
                 <button class="tool-btn active" data-id="fob_center" onclick="selectTool('fob_center', this)">
-                    <span class="tool-name">Forward Base</span>
-                    <span class="tool-cost">30 Supplies</span>
+                    <span class="tool-name">FOB</span>
+                    <span class="tool-cost">7500$</span>
                 </button>
             </div>
 
@@ -309,19 +309,23 @@
             <div class="tool-grid">
                 <button class="tool-btn" data-id="wall_bremer" onclick="selectTool('wall_bremer', this)">
                     <span class="tool-name">Bremer Wall</span>
-                    <span class="tool-cost">32 Supplies</span>
+                    <span class="tool-cost">27 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="wall_hesco" onclick="selectTool('wall_hesco', this)">
                     <span class="tool-name">Hesco (Small)</span>
-                    <span class="tool-cost">15 Supplies</span>
+                    <span class="tool-cost">13 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="wall_hesco_tall" onclick="selectTool('wall_hesco_tall', this)">
                     <span class="tool-name">Hesco (Large)</span>
-                    <span class="tool-cost">22 Supplies</span>
+                    <span class="tool-cost">19 Supplies</span>
+                </button>
+                <button class="tool-btn" data-id="hesco_wall" onclick="selectTool('hesco_wall', this)">
+                    <span class="tool-name">Hesco Wall</span>
+                    <span class="tool-cost">61 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="tank_trap" onclick="selectTool('tank_trap', this)">
                     <span class="tool-name">Hedgehog</span>
-                    <span class="tool-cost">22 Supplies</span>
+                    <span class="tool-cost">19 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="razor_wire" onclick="selectTool('razor_wire', this)">
                     <span class="tool-name">Barbed Wire</span>
@@ -329,11 +333,11 @@
                 </button>
                 <button class="tool-btn" data-id="door" onclick="selectTool('door', this)">
                     <span class="tool-name">Access Door</span>
-                    <span class="tool-cost">80 Supplies</span>
+                    <span class="tool-cost">65 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="wooden_step" onclick="selectTool('wooden_step', this)">
                     <span class="tool-name">Wooden Step</span>
-                    <span class="tool-cost">15 Supplies</span>
+                    <span class="tool-cost">13 Supplies</span>
                 </button>
             </div>
 
@@ -341,35 +345,35 @@
             <div class="tool-grid">
                 <button class="tool-btn" data-id="bomb_shelter" onclick="selectTool('bomb_shelter', this)">
                     <span class="tool-name">Fire Shelter</span>
-                    <span class="tool-cost">250 Supplies</span>
+                    <span class="tool-cost">161 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="bunker" onclick="selectTool('bunker', this)">
                     <span class="tool-name">Combat Bunker</span>
-                    <span class="tool-cost">200 Supplies</span>
+                    <span class="tool-cost">161 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="recon_tower" onclick="selectTool('recon_tower', this)">
                     <span class="tool-name">Recon Tower</span>
-                    <span class="tool-cost">200 Supplies</span>
+                    <span class="tool-cost">161 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="mortar" onclick="selectTool('mortar', this)">
                     <span class="tool-name">Mortar (3x3)</span>
-                    <span class="tool-cost">600 Supplies</span>
+                    <span class="tool-cost">481 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="oil_drill" onclick="selectTool('oil_drill', this)">
                     <span class="tool-name">Oil Drill (3x4)</span>
-                    <span class="tool-cost">500 Supplies</span>
+                    <span class="tool-cost">2201 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="platform" onclick="selectTool('platform', this)">
                     <span class="tool-name">Refuel Station</span>
-                    <span class="tool-cost">200 Supplies</span>
+                    <span class="tool-cost">161 Supplies</span>
                 </button>
                 <button class="tool-btn" data-id="aa_sam" onclick="selectTool('aa_sam', this)">
                     <span class="tool-name">Talon 9K-SAM</span>
-                    <span class="tool-cost">650 Supplies</span>
+                    <span class="tool-cost">521 Supplies</span>
                 </button>
-                <button class="tool-btn" data-id="drill_rig" onclick="selectTool('drill_rig', this)">
+                <button class="tool-btn" data-id="CWIS" onclick="selectTool('CWIS', this)">
                     <span class="tool-name">Vanguard CIWS</span>
-                    <span class="tool-cost">1,200 Supplies</span>
+                    <span class="tool-cost">961 Supplies</span>
                 </button>
             </div>
 
@@ -432,25 +436,26 @@
         //   canBeOverlapped  - other objects may be placed on top of it
         // Placing or moving A onto B is allowed only if A.canOverlap && B.canBeOverlapped.
         const BUILDABLES = {
-            fob_center: { name: 'Forward Operating Base', cost: 30, w: 3, h: 3, canOverlap: false, canBeOverlapped: false },
-            wall_bremer: { name: 'Bremer Wall', cost: 32, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
-            wall_hesco: { name: 'Hesco Block (Small)', cost: 15, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-            wall_hesco_tall: { name: 'Hesco Block (Large)', cost: 22, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-            tank_trap: { name: 'Czech Hedgehog', cost: 22, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+            fob_center: { name: 'Forward Operating Base', cost: 0, w: 3, h: 3, canOverlap: false, canBeOverlapped: false },
+            wall_bremer: { name: 'Bremer Wall', cost: 27, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+            wall_hesco: { name: 'Hesco Block (Small)', cost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+            wall_hesco_tall: { name: 'Hesco Block (Large)', cost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+            hesco_wall: { name: 'Hesco Wall', cost: 61, w: 4, h: 1, canOverlap: true, canBeOverlapped: true },
+            tank_trap: { name: 'Czech Hedgehog', cost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
             razor_wire: { name: 'Barbed Wire', cost: 7, w: 1, h: 2, canOverlap: true, canBeOverlapped: false },
-            door: { name: 'Access Door', cost: 80, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-            wooden_step: { name: 'Wooden Step', cost: 15, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-            bomb_shelter: { name: 'Indirect Fire Shelter', cost: 250, w: 5, h: 5, canOverlap: false, canBeOverlapped: true },
-            bunker: { name: 'Combat Bunker', cost: 200, w: 4, h: 4, canOverlap: true, canBeOverlapped: true },
-            recon_tower: { name: 'Recon Tower', cost: 200, w: 4, h: 4, canOverlap: false, canBeOverlapped: true },
-            mortar: { name: 'Mortar Emplacement', cost: 600, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
-            oil_drill: { name: 'Oil Drill', cost: 500, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
-            platform: { name: 'Refuel Station', cost: 200, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
-            aa_sam: { name: 'Talon 9K-SAM', cost: 650, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
-            drill_rig: { name: 'Vanguard CIWS', cost: 1200, w: 3, h: 4, canOverlap: true, canBeOverlapped: false }
+            door: { name: 'Access Door', cost: 65, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+            wooden_step: { name: 'Wooden Step', cost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+            bomb_shelter: { name: 'Indirect Fire Shelter', cost: 161, w: 5, h: 5, canOverlap: false, canBeOverlapped: true },
+            bunker: { name: 'Combat Bunker', cost: 161, w: 4, h: 4, canOverlap: true, canBeOverlapped: true },
+            recon_tower: { name: 'Recon Tower', cost: 161, w: 4, h: 4, canOverlap: false, canBeOverlapped: true },
+            mortar: { name: 'Mortar Emplacement', cost: 481, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
+            oil_drill: { name: 'Oil Drill', cost: 2201, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
+            platform: { name: 'Refuel Station', cost: 161, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+            aa_sam: { name: 'Talon 9K-SAM', cost: 521, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
+            CWIS: { name: 'Vanguard CIWS', cost: 961, w: 4, h: 4, canOverlap: true, canBeOverlapped: false }
         };
 
-        const STACKABLE_TOP_TYPES = ['wall_hesco', 'wall_hesco_tall', 'door'];
+        const STACKABLE_TOP_TYPES = ['wall_hesco', 'wall_hesco_tall', 'hesco_wall', 'door'];
         const STACKABLE_BASE_TYPES = ['recon_tower', 'bomb_shelter', 'bunker'];
 
         const GRID_SIZE = 30;
@@ -580,6 +585,10 @@
                 if (Math.abs(s.x - x) < 0.5 && Math.abs(s.y - y) < 0.5 && Math.abs(b.w - w) < 0.1 && Math.abs(b.h - h) < 0.1) {
                     return false;
                 }
+            }
+
+            if (type === 'door' && s.type === 'hesco_wall' && isWithinBounds(x, y, w, h, b)) {
+                return false;
             }
 
             if (STACKABLE_TOP_TYPES.includes(type) && STACKABLE_BASE_TYPES.includes(s.type)) {
@@ -771,7 +780,7 @@
 
         function getLayerPriority(type) {
             if (type === 'door') return 2;
-            if (type === 'wall_hesco' || type === 'wall_hesco_tall') return 1;
+            if (type === 'wall_hesco' || type === 'wall_hesco_tall' || type === 'hesco_wall') return 1;
             return 0;
         }
 
@@ -1067,7 +1076,8 @@
         function drawStructure(s, alpha = 1.0) {
             ctx.save();
             
-            let isStackedDoor = (s.type === 'door' && structures.some(other => other !== s && Math.abs(other.x - s.x) < 0.1 && Math.abs(other.y - s.y) < 0.1 && (other.type === 'wall_hesco' || other.type === 'wall_hesco_tall' || other.type === 'wooden_step')));
+            let isStackedDoor = (s.type === 'door' && structures.some(other => other !== s && Math.abs(other.x - s.x) < 0.1 && Math.abs(other.y - s.y) < 0.1 && (other.type === 'wall_hesco' || other.type === 'wall_hesco_tall' || other.type === 'wooden_step')) ||
+                (s.type === 'door' && structures.some(other => other !== s && other.type === 'hesco_wall' && isWithinBounds(s.x, s.y, 1, 1, getStructureBounds(other)))));
             if (isStackedDoor) {
                 ctx.globalAlpha = alpha * 0.6;
             } else if (isStackedOnBase(s)) {
@@ -1150,14 +1160,37 @@
                     ctx.strokeRect(2, 2, rw - 4, rh - 4);
                     break;
 
+                case 'hesco_wall': {
+                    // four Hesco (Large) blocks in a row
+                    const cw = rw / 4;
+                    for (let i = 0; i < 4; i++) {
+                        const bx = i * cw;
+                        ctx.fillStyle = '#854d0e';
+                        ctx.fillRect(bx + 1, 1, cw - 2, rh - 2);
+                        ctx.fillStyle = '#a16207';
+                        ctx.fillRect(bx + 2, 2, cw - 4, rh - 4);
+                        ctx.strokeStyle = '#ca8a04';
+                        ctx.lineWidth = 2;
+                        ctx.strokeRect(bx + 2, 2, cw - 4, rh - 4);
+                    }
+                    break;
+                }
+
                 case 'tank_trap':
-                    ctx.fillStyle = '#334155';
+                    // Turn the cross 45 degrees about the middle of its tile (not the tile's corner),
+                    // so the drawing stays centred on its hit box.
+                    ctx.save();
+                    ctx.translate(rw / 2, rh / 2);
+                    ctx.rotate((45 * Math.PI) / 180);
+                    ctx.translate(-rw / 2, -rh / 2);
+                    ctx.fillStyle = '#742406';
                     ctx.fillRect(rw/2 - 2, 2, 4, rh - 4);
                     ctx.fillRect(2, rh/2 - 2, rw - 4, 4);
-                    ctx.fillStyle = '#64748b';
+                    ctx.fillStyle = '#F35920';
                     ctx.beginPath();
                     ctx.arc(rw/2, rh/2, 4, 0, Math.PI * 2);
                     ctx.fill();
+                    ctx.restore();
                     break;
 
                 case 'razor_wire':
@@ -1340,13 +1373,13 @@
                     ctx.fillRect(rw - 18, 8, 10, rh - 16);
                     break;
 
-                case 'drill_rig':
-                    ctx.fillStyle = '#14532d';
+                case 'CWIS':
+                    ctx.fillStyle = '#1D7D93';
                     ctx.fillRect(2, 2, rw - 4, rh - 4);
                     ctx.strokeStyle = '#4ade80';
                     ctx.lineWidth = 2;
                     ctx.strokeRect(4, 4, rw - 8, rh - 8);
-                    ctx.fillStyle = '#22c55e';
+                    ctx.fillStyle = '#19798F';
                     ctx.beginPath();
                     ctx.arc(rw/2, rh/2, 12, 0, Math.PI * 2);
                     ctx.fill();
@@ -1397,7 +1430,7 @@
             } else if (s.type === 'aa_sam') {
                 ctx.fillStyle = '#fecaca';
                 ctx.fillText('9K-SAM', 0, 0);
-            } else if (s.type === 'drill_rig') {
+            } else if (s.type === 'CWIS') {
                 ctx.fillStyle = '#dcfce7';
                 ctx.fillText('CIWS', 0, 0);
             }
