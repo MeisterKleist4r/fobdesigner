@@ -2,28 +2,60 @@
 //   canOverlap       - may be placed on top of another object
 //   canBeOverlapped  - other objects may be placed on top of it
 // Placing or moving A onto B is allowed only if A.canOverlap && B.canBeOverlapped.
+
+/**
+ * @typedef Building
+ * @prop {string} name
+ * @prop {number} cost
+ * @prop {number} w
+ * @prop {number} h
+ * @prop {boolean} canOverlap
+ * @prop {boolean} canBeOverlapped
+ */
+
+const BUILDING_TYPES = {
+    BARBED_WIRE: "BARBED_WIRE",
+    BREMER: "BREMER",
+    BUNKER: "BUNKER",
+    CIWS: "CWIS",
+    DOOR: "DOOR",
+    DRILL: "DRILL",
+    FOB_CENTER: "FOB_CENTER",
+    HESCO_SMALL: "HESCO_SMALL",
+    HESCO_TALL: "HESCO_TALL",
+    HESCO_WALL: "HESCO_WALL",
+    MORTAR: "MORTAR",
+    INDIRECT_SHELTER: "INDIRECT_SHELTER",
+    RECON_TOWER: "RECON_TOWER",
+    REFUEL_STATION: "REFUEL_STATION",
+    TALON: "TALON",
+    TANK_TRAP: "TANK_TRAP",
+    WOODEN_STEP: "WOODEN_STEP"
+}
+
+/** @type {Object.<string, Building>} */
 const BUILDABLES = {
-    fob_center: { name: 'Forward Operating Base', cost: 0, w: 3, h: 3, canOverlap: false, canBeOverlapped: false },
-    wall_bremer: { name: 'Bremer Wall', cost: 27, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
-    wall_hesco: { name: 'Hesco Block (Small)', cost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-    wall_hesco_tall: { name: 'Hesco Block (Large)', cost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-    hesco_wall: { name: 'Hesco Wall', cost: 61, w: 4, h: 1, canOverlap: true, canBeOverlapped: true },
-    tank_trap: { name: 'Czech Hedgehog', cost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
-    razor_wire: { name: 'Barbed Wire', cost: 7, w: 1, h: 2, canOverlap: true, canBeOverlapped: false },
-    door: { name: 'Access Door', cost: 65, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-    wooden_step: { name: 'Wooden Step', cost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-    bomb_shelter: { name: 'Indirect Fire Shelter', cost: 161, w: 5, h: 5, canOverlap: false, canBeOverlapped: true },
-    bunker: { name: 'Combat Bunker', cost: 161, w: 4, h: 4, canOverlap: true, canBeOverlapped: true },
-    recon_tower: { name: 'Recon Tower', cost: 161, w: 4, h: 4, canOverlap: false, canBeOverlapped: true },
-    mortar: { name: 'Mortar Emplacement', cost: 481, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
-    oil_drill: { name: 'Oil Drill', cost: 2201, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
-    platform: { name: 'Refuel Station', cost: 161, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
-    aa_sam: { name: 'Talon 9K-SAM', cost: 521, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
-    CWIS: { name: 'Vanguard CIWS', cost: 961, w: 4, h: 4, canOverlap: true, canBeOverlapped: false }
+    [BUILDING_TYPES.FOB_CENTER]: { name: 'Forward Operating Base', cost: 0, w: 3, h: 3, canOverlap: false, canBeOverlapped: false },
+    [BUILDING_TYPES.BREMER]: { name: 'Bremer Wall', cost: 27, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.HESCO_SMALL]: { name: 'Hesco Block (Small)', cost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.HESCO_TALL]: { name: 'Hesco Block (Large)', cost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.HESCO_WALL]: { name: 'Hesco Wall', cost: 61, w: 4, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.TANK_TRAP]: { name: 'Czech Hedgehog', cost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', cost: 7, w: 1, h: 2, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.DOOR]: { name: 'Access Door', cost: 65, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.WOODEN_STEP]: { name: 'Wooden Step', cost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.INDIRECT_SHELTER]: { name: 'Indirect Fire Shelter', cost: 161, w: 5, h: 5, canOverlap: false, canBeOverlapped: true },
+    [BUILDING_TYPES.BUNKER]: { name: 'Combat Bunker', cost: 161, w: 4, h: 4, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', cost: 161, w: 4, h: 4, canOverlap: false, canBeOverlapped: true },
+    [BUILDING_TYPES.MORTAR]: { name: 'Mortar Emplacement', cost: 481, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.DRILL]: { name: 'Oil Drill', cost: 2201, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
+    [BUILDING_TYPES.REFUEL_STATION]: { name: 'Refuel Station', cost: 161, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.TALON]: { name: 'Talon 9K-SAM', cost: 521, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.CIWS]: { name: 'Vanguard CIWS', cost: 961, w: 4, h: 4, canOverlap: true, canBeOverlapped: false }
 };
 
-const STACKABLE_TOP_TYPES = ['wall_hesco', 'wall_hesco_tall', 'hesco_wall', 'door'];
-const STACKABLE_BASE_TYPES = ['recon_tower', 'bomb_shelter', 'bunker'];
+const STACKABLE_TOP_TYPES = [BUILDING_TYPES.HESCO_SMALL, BUILDING_TYPES.HESCO_TALL, BUILDING_TYPES.HESCO_WALL, BUILDING_TYPES.DOOR];
+const STACKABLE_BASE_TYPES = [BUILDING_TYPES.RECON_TOWER, BUILDING_TYPES.INDIRECT_SHELTER, BUILDING_TYPES.BUNKER];
 
 const GRID_SIZE = 30;
 const COLS = 150;
@@ -63,7 +95,7 @@ window.onload = () => {
     ctx = canvas.getContext('2d');
     setupListeners();
     // Initialize with default tool (Forward Base)
-    selectTool('fob_center', document.querySelector('[data-id="fob_center"]'));
+    selectTool(BUILDING_TYPES.FOB_CENTER, document.querySelector('[data-id="FOB_CENTER"]'));
     resizeCanvas();
 }
 
@@ -157,13 +189,13 @@ function conflictsWith(x, y, w, h, type, s) {
     );
     if (!intersects) return false;
 
-    if (type === 'door' && (s.type === 'wall_hesco' || s.type === 'wall_hesco_tall' || s.type === 'wooden_step')) {
+    if (type === BUILDING_TYPES.DOOR && (s.type === BUILDING_TYPES.HESCO_SMALL || s.type === BUILDING_TYPES.HESCO_TALL || s.type === BUILDING_TYPES.WOODEN_STEP)) {
         if (Math.abs(s.x - x) < 0.5 && Math.abs(s.y - y) < 0.5 && Math.abs(b.w - w) < 0.1 && Math.abs(b.h - h) < 0.1) {
             return false;
         }
     }
 
-    if (type === 'door' && s.type === 'hesco_wall' && isWithinBounds(x, y, w, h, b)) {
+    if (type === BUILDING_TYPES.DOOR && s.type === BUILDING_TYPES.HESCO_WALL && isWithinBounds(x, y, w, h, b)) {
         return false;
     }
 
@@ -285,7 +317,7 @@ function setMode(mode, element) {
         btn.classList.remove('active');
     });
     if (mode === 'paint') {
-        if (!currentTool) currentTool = lastTool || 'fob_center';
+        if (!currentTool) currentTool = lastTool || BUILDING_TYPES.FOB_CENTER;
         lastTool = currentTool;
         let toolBtn = document.querySelector(`sidebar .tool-btn[data-id="${currentTool}"]`);
         if (toolBtn) toolBtn.classList.add('active');
@@ -513,8 +545,8 @@ function setupListeners () {
 
 
 function getLayerPriority(type) {
-    if (type === 'door') return 2;
-    if (type === 'wall_hesco' || type === 'wall_hesco_tall' || type === 'hesco_wall') return 1;
+    if (type === BUILDING_TYPES.DOOR) return 2;
+    if (type === BUILDING_TYPES.HESCO_SMALL || type === BUILDING_TYPES.HESCO_TALL || type === BUILDING_TYPES.HESCO_WALL) return 1;
     return 0;
 }
 
@@ -627,12 +659,12 @@ function isStackedOnBase(s) {
 function drawStructure(s, alpha = 1.0) {
     ctx.save();
     
-    let isStackedDoor = (s.type === 'door' && structures.some(other => other !== s && Math.abs(other.x - s.x) < 0.1 && Math.abs(other.y - s.y) < 0.1 && (other.type === 'wall_hesco' || other.type === 'wall_hesco_tall' || other.type === 'wooden_step')) ||
-        (s.type === 'door' && structures.some(other => other !== s && other.type === 'hesco_wall' && isWithinBounds(s.x, s.y, 1, 1, getStructureBounds(other)))));
+    let isStackedDoor = (s.type === BUILDING_TYPES.DOOR && structures.some(other => other !== s && Math.abs(other.x - s.x) < 0.1 && Math.abs(other.y - s.y) < 0.1 && (other.type === BUILDING_TYPES.HESCO_SMALL || other.type === BUILDING_TYPES.HESCO_TALL || other.type === BUILDING_TYPES.WOODEN_STEP)) ||
+        (s.type === BUILDING_TYPES.DOOR && structures.some(other => other !== s && other.type === BUILDING_TYPES.HESCO_SMALL && isWithinBounds(s.x, s.y, 1, 1, getStructureBounds(other)))));
     if (isStackedDoor) {
         ctx.globalAlpha = alpha * 0.6;
     } else if (isStackedOnBase(s)) {
-        ctx.globalAlpha = alpha * (s.type === 'door' ? 0.65 : 0.8);
+        ctx.globalAlpha = alpha * (s.type === BUILDING_TYPES.DOOR ? 0.65 : 0.8);
     } else {
         ctx.globalAlpha = alpha;
     }
@@ -661,7 +693,7 @@ function drawStructure(s, alpha = 1.0) {
     ctx.translate(-rw / 2, -rh / 2);
 
     switch (s.type) {
-        case 'fob_center':
+        case BUILDING_TYPES.FOB_CENTER:
             ctx.fillStyle = '#9a3412';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#f97316';
@@ -669,7 +701,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.strokeRect(4, 4, rw - 8, rh - 8);
             break;
 
-        case 'wall_bremer':
+        case BUILDING_TYPES.BREMER:
             ctx.fillStyle = '#334155';
             ctx.fillRect(1, 1, rw - 2, rh - 2);
             ctx.fillStyle = '#94a3b8';
@@ -683,7 +715,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.stroke();
             break;
 
-        case 'wall_hesco':
+        case BUILDING_TYPES.HESCO_SMALL:
             ctx.fillStyle = '#a16207';
             ctx.fillRect(1, 1, rw - 2, rh - 2);
             ctx.fillStyle = '#ca8a04';
@@ -697,7 +729,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.stroke();
             break;
 
-        case 'wall_hesco_tall':
+        case BUILDING_TYPES.HESCO_TALL:
             ctx.fillStyle = '#854d0e';
             ctx.fillRect(1, 1, rw - 2, rh - 2);
             ctx.fillStyle = '#a16207';
@@ -707,7 +739,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.strokeRect(2, 2, rw - 4, rh - 4);
             break;
 
-        case 'hesco_wall': {
+        case BUILDING_TYPES.HESCO_WALL: {
             // four Hesco (Large) blocks in a row
             const cw = rw / 4;
             for (let i = 0; i < 4; i++) {
@@ -723,7 +755,7 @@ function drawStructure(s, alpha = 1.0) {
             break;
         }
 
-        case 'tank_trap':
+        case BUILDING_TYPES.TANK_TRAP:
             // Turn the cross 45 degrees about the middle of its tile (not the tile's corner),
             // so the drawing stays centred on its hit box.
             ctx.save();
@@ -740,7 +772,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.restore();
             break;
 
-        case 'razor_wire':
+        case BUILDING_TYPES.BARBED_WIRE:
             ctx.fillStyle = '#64748b';
             ctx.fillRect(1, 1, rw - 2, rh - 2);
             ctx.strokeStyle = '#cbd5e1';
@@ -752,7 +784,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.stroke();
             break;
 
-        case 'door':
+        case BUILDING_TYPES.DOOR:
             ctx.fillStyle = '#1e293b';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#e2e8f0';
@@ -779,7 +811,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.stroke();
             break;
 
-        case 'wooden_step':
+        case BUILDING_TYPES.WOODEN_STEP:
             ctx.fillStyle = '#78350f';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#b45309';
@@ -789,7 +821,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.fillRect(6, rh/2 - 3, rw - 12, 6);
             break;
 
-        case 'bomb_shelter':
+        case BUILDING_TYPES.INDIRECT_SHELTER:
             ctx.fillStyle = '#0f172a';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#0284c7';
@@ -810,7 +842,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.fillRect(4 * cellW, 2 * cellH, cellW, cellH);
             break;
 
-        case 'bunker':
+        case BUILDING_TYPES.BUNKER:
             ctx.fillStyle = '#1e293b';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#64748b';
@@ -831,7 +863,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.fillRect(rw - 10, rh/2 - 6, 6, 12);
             break;
 
-        case 'recon_tower':
+        case BUILDING_TYPES.RECON_TOWER:
             ctx.fillStyle = '#042f2e';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#2dd4bf';
@@ -863,7 +895,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.stroke();
             break;
 
-        case 'mortar':
+        case BUILDING_TYPES.MORTAR:
             ctx.fillStyle = '#1e293b';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#f59e0b';
@@ -882,7 +914,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.fill();
             break;
 
-        case 'oil_drill':
+        case BUILDING_TYPES.DRILL:
             ctx.fillStyle = '#18181b';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#f97316';
@@ -899,7 +931,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.stroke();
             break;
 
-        case 'platform':
+        case BUILDING_TYPES.REFUEL_STATION:
             ctx.fillStyle = '#0369a1';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#38bdf8';
@@ -909,7 +941,7 @@ function drawStructure(s, alpha = 1.0) {
             }
             break;
 
-        case 'aa_sam':
+        case BUILDING_TYPES.TALON:
             ctx.fillStyle = '#7f1d1d';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#f87171';
@@ -920,7 +952,7 @@ function drawStructure(s, alpha = 1.0) {
             ctx.fillRect(rw - 18, 8, 10, rh - 16);
             break;
 
-        case 'CWIS':
+        case BUILDING_TYPES.CIWS:
             ctx.fillStyle = '#1D7D93';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
             ctx.strokeStyle = '#4ade80';
@@ -945,39 +977,39 @@ function drawStructure(s, alpha = 1.0) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    if (s.type === 'fob_center') {
+    if (s.type === BUILDING_TYPES.FOB_CENTER) {
         ctx.fillStyle = '#ffedd5';
         ctx.fillText('FOB', 0, 0);
-    } else if (s.type === 'wall_bremer') {
+    } else if (s.type === BUILDING_TYPES.BREMER) {
         ctx.fillStyle = '#0f172a';
         ctx.font = 'bold 8px sans-serif';
         ctx.fillText('BREMER', 0, 0);
-    } else if (s.type === 'wall_hesco_tall') {
+    } else if (s.type === BUILDING_TYPES.HESCO_TALL) {
         ctx.fillStyle = '#fef08a';
         ctx.fillText('TALL', 0, 0);
-    } else if (s.type === 'wooden_step') {
+    } else if (s.type === BUILDING_TYPES.WOODEN_STEP) {
         ctx.fillStyle = '#fef3c7';
         ctx.font = 'bold 8px sans-serif';
         ctx.fillText('STEP', 0, 0);
-    } else if (s.type === 'bomb_shelter') {
+    } else if (s.type === BUILDING_TYPES.INDIRECT_SHELTER) {
         ctx.fillStyle = '#38bdf8';
         ctx.fillText('SHELTER', 0, 0);
-    } else if (s.type === 'bunker') {
+    } else if (s.type === BUILDING_TYPES.BUNKER) {
         ctx.fillStyle = '#f1f5f9';
         ctx.fillText('BUNKER', 0, 0);
-    } else if (s.type === 'recon_tower') {
+    } else if (s.type === BUILDING_TYPES.RECON_TOWER) {
         ctx.fillStyle = '#ccfbf1';
         ctx.fillText('RECON', 0, 0);
-    } else if (s.type === 'mortar') {
+    } else if (s.type === BUILDING_TYPES.MORTAR) {
         ctx.fillStyle = '#fef3c7';
         ctx.fillText('MORTAR', 0, 0);
-    } else if (s.type === 'oil_drill') {
+    } else if (s.type === BUILDING_TYPES.DRILL) {
         ctx.fillStyle = '#fed7aa';
         ctx.fillText('OIL DRILL', 0, 0);
-    } else if (s.type === 'aa_sam') {
+    } else if (s.type === BUILDING_TYPES.TALON) {
         ctx.fillStyle = '#fecaca';
         ctx.fillText('9K-SAM', 0, 0);
-    } else if (s.type === 'CWIS') {
+    } else if (s.type === BUILDING_TYPES.CIWS) {
         ctx.fillStyle = '#dcfce7';
         ctx.fillText('CIWS', 0, 0);
     }
