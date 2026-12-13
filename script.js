@@ -6,12 +6,25 @@
 /**
  * @typedef Building
  * @prop {string} name
- * @prop {number} cost
+ * @prop {number} supplyCost
+ * @prop {number} monetaryCost
+ * @prop {string} costType
  * @prop {number} w
  * @prop {number} h
  * @prop {boolean} canOverlap
  * @prop {boolean} canBeOverlapped
  */
+
+const COST_TYPE = {
+    MONETARY: "MONETARY",
+    SUPPLY: "SUPPLY"
+}
+
+const BUILDING_CATEGORIES = {
+    CORE: "Core Setup",
+    WALLS_AND_BARRIERS: "Walls & Barriers (Press R to Rotate)",
+    PREFABS_AND_HEAVY_STRUCTURES: "Prefabs & Heavy Structures",
+}
 
 const BUILDING_TYPES = {
     BARBED_WIRE: "BARBED_WIRE",
@@ -35,24 +48,40 @@ const BUILDING_TYPES = {
 
 /** @type {Object.<string, Building>} */
 const BUILDABLES = {
-    [BUILDING_TYPES.FOB_CENTER]: { name: 'Forward Operating Base', cost: 0, w: 3, h: 3, canOverlap: false, canBeOverlapped: false },
-    [BUILDING_TYPES.BREMER]: { name: 'Bremer Wall', cost: 27, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.HESCO_SMALL]: { name: 'Hesco Block (Small)', cost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.HESCO_TALL]: { name: 'Hesco Block (Large)', cost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.HESCO_WALL]: { name: 'Hesco Wall', cost: 61, w: 4, h: 1, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.TANK_TRAP]: { name: 'Czech Hedgehog', cost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', cost: 7, w: 1, h: 2, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.DOOR]: { name: 'Access Door', cost: 65, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.WOODEN_STEP]: { name: 'Wooden Step', cost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.INDIRECT_SHELTER]: { name: 'Indirect Fire Shelter', cost: 161, w: 5, h: 5, canOverlap: false, canBeOverlapped: true },
-    [BUILDING_TYPES.BUNKER]: { name: 'Combat Bunker', cost: 161, w: 4, h: 4, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', cost: 161, w: 4, h: 4, canOverlap: false, canBeOverlapped: true },
-    [BUILDING_TYPES.MORTAR]: { name: 'Mortar Emplacement', cost: 481, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.DRILL]: { name: 'Oil Drill', cost: 2201, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
-    [BUILDING_TYPES.REFUEL_STATION]: { name: 'Refuel Station', cost: 161, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.TALON]: { name: 'Talon 9K-SAM', cost: 521, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.CIWS]: { name: 'Vanguard CIWS', cost: 961, w: 4, h: 4, canOverlap: true, canBeOverlapped: false }
+    [BUILDING_TYPES.FOB_CENTER]: { name: 'FOB', supplyCost: 0, monetaryCost: 7500, costType: COST_TYPE.MONETARY, w: 3, h: 3, canOverlap: false, canBeOverlapped: false },
+    [BUILDING_TYPES.BREMER]: { name: 'Bremer Wall', supplyCost: 27, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.HESCO_SMALL]: { name: 'Hesco Block (Small)', supplyCost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.HESCO_TALL]: { name: 'Hesco Block (Large)', supplyCost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.HESCO_WALL]: { name: 'Hesco Wall', supplyCost: 61, w: 4, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.TANK_TRAP]: { name: 'Hedgehog', supplyCost: 19, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', supplyCost: 7, w: 1, h: 2, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.DOOR]: { name: 'Access Door', supplyCost: 65, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.WOODEN_STEP]: { name: 'Wooden Step', supplyCost: 13, w: 1, h: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.INDIRECT_SHELTER]: { name: 'Indirect Fire Shelter', supplyCost: 161, w: 5, h: 5, canOverlap: false, canBeOverlapped: true },
+    [BUILDING_TYPES.BUNKER]: { name: 'Combat Bunker', supplyCost: 161, w: 4, h: 4, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', supplyCost: 161, w: 4, h: 4, canOverlap: false, canBeOverlapped: true },
+    [BUILDING_TYPES.MORTAR]: { name: 'Mortar Emplacement', supplyCost: 481, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.DRILL]: { name: 'Oil Drill', supplyCost: 2201, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
+    [BUILDING_TYPES.REFUEL_STATION]: { name: 'Refuel Station', supplyCost: 161, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.TALON]: { name: 'Talon 9K-SAM', supplyCost: 521, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.CIWS]: { name: 'Vanguard CIWS', supplyCost: 961, w: 4, h: 4, canOverlap: true, canBeOverlapped: false }
 };
+
+const BUILDINGS_BY_CATEGORY = {
+    [BUILDING_CATEGORIES.CORE]: [BUILDING_TYPES.FOB_CENTER],
+    [BUILDING_CATEGORIES.WALLS_AND_BARRIERS]: [
+        BUILDING_TYPES.BREMER, BUILDING_TYPES.HESCO_SMALL,
+        BUILDING_TYPES.HESCO_TALL, BUILDING_TYPES.HESCO_WALL,
+        BUILDING_TYPES.TANK_TRAP, BUILDING_TYPES.BARBED_WIRE,
+        BUILDING_TYPES.DOOR, BUILDING_TYPES.WOODEN_STEP
+    ],
+    [BUILDING_CATEGORIES.PREFABS_AND_HEAVY_STRUCTURES]: [
+        BUILDING_TYPES.INDIRECT_SHELTER, BUILDING_TYPES.BUNKER,
+        BUILDING_TYPES.RECON_TOWER, BUILDING_TYPES.MORTAR,
+        BUILDING_TYPES.DRILL, BUILDING_TYPES.REFUEL_STATION,
+        BUILDING_TYPES.TALON, BUILDING_TYPES.CIWS
+    ]
+}
 
 const STACKABLE_TOP_TYPES = [BUILDING_TYPES.HESCO_SMALL, BUILDING_TYPES.HESCO_TALL, BUILDING_TYPES.HESCO_WALL, BUILDING_TYPES.DOOR];
 const STACKABLE_BASE_TYPES = [BUILDING_TYPES.RECON_TOWER, BUILDING_TYPES.INDIRECT_SHELTER, BUILDING_TYPES.BUNKER];
@@ -97,6 +126,40 @@ window.onload = () => {
     // Initialize with default tool (Forward Base)
     selectTool(BUILDING_TYPES.FOB_CENTER, document.querySelector('[data-id="FOB_CENTER"]'));
     resizeCanvas();
+    renderUI();
+}
+
+function renderUI() {
+    const parent = document.getElementById("buildables");
+    Object.values(BUILDING_CATEGORIES).forEach((category) => {
+        const sectionTitle = document.createElement("div");
+        sectionTitle.classList.add("section-title");
+        sectionTitle.textContent = category;
+        const sectionGrid = document.createElement("div");
+        sectionGrid.classList.add("tool-grid");
+
+        BUILDINGS_BY_CATEGORY[category].forEach((building) => {
+            const btn = document.createElement("button");
+            btn.classList.add("tool-btn");
+            btn.onclick = () => selectTool(building, btn);
+
+            const buildingInfo = BUILDABLES[building];
+            const itemCost = buildingInfo.costType && buildingInfo.costType === COST_TYPE.MONETARY ? buildingInfo.monetaryCost + "$" : buildingInfo.supplyCost + " supplies";
+
+            const name = document.createElement("span");
+            name.classList.add("tool-name");
+            name.textContent = buildingInfo.name;
+            btn.appendChild(name);
+            const cost = document.createElement("span");
+            cost.classList.add("tool-cost");
+            cost.textContent = itemCost;
+            btn.appendChild(cost);
+            sectionGrid.appendChild(btn);
+        });
+        parent.appendChild(sectionTitle);
+        parent.appendChild(sectionGrid);
+    })
+    
 }
 
 function resizeCanvas() {
@@ -1119,7 +1182,7 @@ function updateStats() {
     structures.forEach(s => {
         let def = BUILDABLES[s.type];
         if (def) {
-            totalCost += def.cost;
+            totalCost += def.supplyCost;
         }
     });
 
