@@ -123,10 +123,10 @@ window.onload = () => {
     canvas = document.getElementById('fobCanvas')
     ctx = canvas.getContext('2d');
     setupListeners();
+    renderUI();
     // Initialize with default tool (Forward Base)
     selectTool(BUILDING_TYPES.FOB_CENTER, document.querySelector('[data-id="FOB_CENTER"]'));
     resizeCanvas();
-    renderUI();
 }
 
 function renderUI() {
@@ -141,6 +141,7 @@ function renderUI() {
         BUILDINGS_BY_CATEGORY[category].forEach((building) => {
             const btn = document.createElement("button");
             btn.classList.add("tool-btn");
+            btn.dataset.id = building;
             btn.onclick = () => selectTool(building, btn);
 
             const buildingInfo = BUILDABLES[building];
@@ -305,6 +306,21 @@ function selectionLayoutValid(checkPairs) {
     return true;
 }
 
+// Removes every structure under a point. Returns true if anything was removed.
+function eraseAt(gx, gy) {
+    const before = structures.length;
+    structures = structures.filter(st => {
+        const b = getStructureBounds(st);
+        return !(gx >= b.x && gx < b.x + b.w && gy >= b.y && gy < b.y + b.h);
+    });
+    selectedStructures = selectedStructures.filter(st => structures.includes(st));
+    if (structures.length !== before) updateStats();
+    return structures.length !== before;
+}
+
+// A right-button gesture in Paint mode (see mousedown / mousemove / mouseup)
+let rightGesture = null;
+
 let lastTool = null;
 let lastPaintX = null, lastPaintY = null;
 let lastPlacedX = null, lastPlacedY = null;
@@ -361,12 +377,15 @@ function paintTo(gx, gy) {
 function selectTool(id, element) {
     currentTool = id;
     lastTool = id;
-    if (currentMode !== 'paint') currentMode = 'build';   // stay in paint mode if it's on
+    currentMode = 'paint';   // picking a building from the sidebar always switches to Paint mode
     selectedStructures = [];
     document.querySelectorAll('sidebar .tool-btn').forEach(btn => {
-        if (btn.id !== 'btn-snap' && btn.id !== 'btn-overlap' && btn.id !== 'mode-paint') btn.classList.remove('active');
+        if (btn.id === 'btn-snap' || btn.id === 'btn-overlap') return;
+        btn.classList.remove('active');
     });
-    if (element) element.classList.add('active');
+    document.getElementById('mode-paint').classList.add('active');
+    const toolBtn = element || document.querySelector(`sidebar .tool-btn[data-id="${id}"]`);
+    if (toolBtn) toolBtn.classList.add('active');
     draw();
 }
 
@@ -456,6 +475,16 @@ function setupListeners () {
 
         if (e.button === 2) {
             e.preventDefault();
+            if (currentMode === 'paint') {
+                // In Paint mode the right button demolishes, just like left-drag in Demolish mode
+                // (Shift+right-drag pans instead)
+                if (!e.shiftKey) {
+                    rightGesture = { x: e.clientX, y: e.clientY, erased: false };
+                    rightGesture.erased = eraseAt(gridX, gridY);
+                    draw();
+                }
+                return;
+            }
             let clicked = getClickedStructure(gridX, gridY);
             if (clicked) {
                 structures = structures.filter(s => s !== clicked);
@@ -470,12 +499,7 @@ function setupListeners () {
         }
 
         if (currentMode === 'erase') {
-            structures = structures.filter(s => {
-                let b = getStructureBounds(s);
-                return !(gridX >= b.x && gridX < b.x + b.w && gridY >= b.y && gridY < b.y + b.h);
-            });
-            selectedStructures = selectedStructures.filter(st => structures.includes(st));
-            updateStats();
+            eraseAt(gridX, gridY);
             draw();
             return;
         }
@@ -513,7 +537,7 @@ function setupListeners () {
                         marqueeScreenY = e.clientY;
                     }
                 }
-            } else if (currentTool !== null && (currentMode === 'build' || currentMode === 'paint')) {
+            } else if (currentTool !== null && !e.shiftKey && (currentMode === 'build' || currentMode === 'paint')) {
                 selectedStructures = [];
                 if (currentMode === 'paint') {
                     lastPaintX = lastPaintY = lastPlacedX = lastPlacedY = null;
@@ -565,12 +589,10 @@ function setupListeners () {
             paintTo(mouseCanvasX, mouseCanvasY);
             draw();
         } else if (leftDrag && currentMode === 'erase') {
-            structures = structures.filter(s => {
-                let b = getStructureBounds(s);
-                return !(mouseCanvasX >= b.x && mouseCanvasX < b.x + b.w &&
-                            mouseCanvasY >= b.y && mouseCanvasY < b.y + b.h);
-            });
-            updateStats();
+            eraseAt(mouseCanvasX, mouseCanvasY);
+            draw();
+        } else if (e.buttons === 2 && !e.shiftKey && currentMode === 'paint' && rightGesture) {
+            if (eraseAt(mouseCanvasX, mouseCanvasY)) rightGesture.erased = true;
             draw();
         } else if (e.buttons === 2 || e.buttons === 4 || e.shiftKey || currentMode !== 'select') {
             panX += dx;
@@ -653,6 +675,13 @@ function getClickedStructure(gridX, gridY) {
 }
 
 window.addEventListener('mouseup', (e) => {
+    if (rightGesture && e.button === 2) {
+        const moved = Math.hypot(e.clientX - rightGesture.x, e.clientY - rightGesture.y) > 4;
+        const erasedSomething = rightGesture.erased;
+        rightGesture = null;
+        if (!erasedSomething && !moved) setMode('select', document.getElementById('mode-select'));
+        draw();
+    }
     if (isDraggingGroup) {
         if (!groupMoved && groupClicked) {
             // plain click on a structure: select just that one
