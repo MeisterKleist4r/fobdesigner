@@ -22,9 +22,9 @@ const COST_TYPE = {
 
 const BUILDING_CATEGORIES = {
     CORE: "Core Setup",
-    WALLS_AND_BARRIERS: "Walls & Barriers (Press R to Rotate)",
+    WALLS_AND_BARRIERS: "Walls & Barriers",
     PREFABS_AND_HEAVY_STRUCTURES: "Prefabs & Heavy Structures",
-	WEAPONS: "CWIS, Mortars, etc",
+	WEAPONS: "Weapon Emplacements",
 }
 
 const BUILDING_TYPES = {
