@@ -12,8 +12,14 @@
     <header>
         <h1>🛡️ WARDOGS FOB Designer <span class="credit-text">@MeisterKleisterHeisstEr @Metzkermeister @Archie the inventor</span></h1>
         <div class="stats-bar">
-            <div class="stat-item">Build Supplies: <span id="stat-materials" class="stat-value">0</span></div>
-            <div class="stat-item">Structures: <span id="stat-count" class="stat-value">0</span></div>
+            <div class="stat-item stat-dropdown" id="dd-supplies">
+                <button type="button" class="stat-toggle" onclick="toggleStatDropdown('dd-supplies', event)" aria-haspopup="true" aria-expanded="false">Build Supplies: <span id="stat-materials" class="stat-value">0</span> <span class="stat-caret">▾</span></button>
+                <ul class="stat-menu" id="supplies-menu"></ul>
+            </div>
+            <div class="stat-item stat-dropdown" id="dd-structures">
+                <button type="button" class="stat-toggle" onclick="toggleStatDropdown('dd-structures', event)" aria-haspopup="true" aria-expanded="false">Structures: <span id="stat-count" class="stat-value">0</span> <span class="stat-caret">▾</span></button>
+                <ul class="stat-menu" id="structures-menu"></ul>
+            </div>
         </div>
     </header>
 
@@ -27,9 +33,13 @@
                     <span class="tool-name">📌 Snap Mode</span>
                     <span class="tool-cost" id="snap-status">Enabled (Grid)</span>
                 </button>
-                <button class="tool-btn" id="btn-overlap" onclick="toggleOverlap()">
-                    <span class="tool-name">🧱 Overlap Mode</span>
-                    <span class="tool-cost" id="overlap-status">Disabled (No overlap)</span>
+                <button class="tool-btn active" id="btn-overlap" onclick="toggleOverlap()">
+                    <span class="tool-name">🧱 Stack Mode</span>
+                    <span class="tool-cost" id="overlap-status">Enabled (Stackable)</span>
+                </button>
+                <button class="tool-btn" id="btn-layerview" onclick="toggleLayerView()">
+                    <span class="tool-name">🗂️ Layer View</span>
+                    <span class="tool-cost" id="layerview-status">Disabled (All layers)</span>
                 </button>
                 <button class="tool-btn" id="mode-select" onclick="setMode('select', this)">
                     <span class="tool-name">🖱️ Select Mode</span>
@@ -53,10 +63,19 @@
 
         <div class="canvas-container" id="canvas-container">
             <canvas id="fobCanvas"></canvas>
-            <div class="canvas-controls">
-                <button class="icon-btn" onclick="zoomIn()" title="Zoom In">+</button>
-                <button class="icon-btn" onclick="zoomOut()" title="Zoom Out">-</button>
-                <button class="icon-btn" onclick="resetView()" title="Reset View">⟲</button>
+            <div class="layer-controls" id="layer-controls" style="display: none;"></div>
+            <div class="canvas-controls-row">
+                <div class="canvas-controls">
+                    <button class="icon-btn ghost-toggle" id="btn-total-height" onclick="toggleTotalHeight()" title="Height tags show the object's total height (top edge) instead of how far it is raised">📏 Total Height</button>
+                </div>
+                <div class="canvas-controls">
+                    <button class="icon-btn ghost-toggle active inactive" id="btn-ghost-lower" onclick="toggleGhostLower()" title="Layer View: show the layers below at 15% opacity">👻 Lower layers</button>
+                </div>
+                <div class="canvas-controls">
+                    <button class="icon-btn" onclick="zoomIn()" title="Zoom In">+</button>
+                    <button class="icon-btn" onclick="zoomOut()" title="Zoom Out">-</button>
+                    <button class="icon-btn" onclick="resetView()" title="Reset View">⟲</button>
+                </div>
             </div>
         </div>
     </div>
