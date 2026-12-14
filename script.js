@@ -69,11 +69,11 @@ const BUILDABLES = {
     [BUILDING_TYPES.DRILL]: { name: 'Oil Drill', supplyCost: 2201, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
     [BUILDING_TYPES.REFUEL_STATION]: { name: 'Refuel Station', supplyCost: 161, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.TALON]: { name: 'Talon 9K-SAM', supplyCost: 521, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.CIWS]: { name: 'Vanguard CIWS', supplyCost: 961, w: 4, h: 4, canOverlap: true, canBeOverlapped: false }
-	[BUILDING_TYPES.STINGRAY]: { name: 'Stingray', supplyCost: 521, w: 3, h: 3, canOverlap: true, canBeOverlapped: false }
-	[BUILDING_TYPES.MG_M2]: { name: '.50 Cal', supplyCost: 521, w: 1, h: 1, canOverlap: true, canBeOverlapped: false }
-	[BUILDING_TYPES.REPAIR_STATION]: { name: 'Repair Station', supplyCost: 161, w: 2, h: 2, canOverlap: true, canBeOverlapped: false }
-	[BUILDING_TYPES.GATE]: { name: 'Gate', supplyCost: 161, w: 4, h: 1, canOverlap: false, canBeOverlapped: false }
+    [BUILDING_TYPES.CIWS]: { name: 'Vanguard CIWS', supplyCost: 961, w: 4, h: 4, canOverlap: true, canBeOverlapped: false },
+	[BUILDING_TYPES.STINGRAY]: { name: 'Stingray', supplyCost: 521, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
+	[BUILDING_TYPES.MG_M2]: { name: '.50 Cal', supplyCost: 521, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+	[BUILDING_TYPES.REPAIR_STATION]: { name: 'Repair Station', supplyCost: 161, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
+	[BUILDING_TYPES.GATE]: { name: 'Gate', supplyCost: 161, w: 4, h: 1, canOverlap: false, canBeOverlapped: false },
 };
 
 const BUILDINGS_BY_CATEGORY = {
