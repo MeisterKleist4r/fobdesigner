@@ -66,10 +66,10 @@ const BUILDABLES = {
     [BUILDING_TYPES.HESCO_WALL]: { name: 'Hesco Wall', supplyCost: 61, w: 4, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.TANK_TRAP]: { name: 'Hedgehog', supplyCost: 19, w: 1, h: 1, height: 1, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', supplyCost: 7, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.DOOR]: { name: 'Access Door', supplyCost: 65, w: 1, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.DOOR]: { name: 'Door', supplyCost: 65, w: 1, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.WOODEN_STEP]: { name: 'Wooden Step', supplyCost: 13, w: 1, h: 1, height: 0.25, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.INDIRECT_SHELTER]: { name: 'Indirect Fire Shelter', supplyCost: 161, w: 5, h: 5, height: 2, canOverlap: false, canBeOverlapped: true },
-    [BUILDING_TYPES.BUNKER]: { name: 'Combat Bunker', supplyCost: 161, w: 4, h: 4, height: 2, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.BUNKER]: { name: 'Bunker', supplyCost: 161, w: 4, h: 4, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', supplyCost: 161, w: 4, h: 4, height: 4, canOverlap: false, canBeOverlapped: true },
     [BUILDING_TYPES.MORTAR]: { name: 'Mortar Emplacement', supplyCost: 481, w: 3, h: 3, height: 1, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.DRILL]: { name: 'Oil Drill', supplyCost: 2201, w: 3, h: 4, height: 8, canOverlap: false, canBeOverlapped: false },
@@ -98,12 +98,10 @@ const BUILDINGS_BY_CATEGORY = {
     ],
 	[BUILDING_CATEGORIES.WEAPONS]: [
 		BUILDING_TYPES.MORTAR, BUILDING_TYPES.TALON,
-		BUILDING_TYPES.MG_M2, BUILDING_TYPES.CIWS
+		BUILDING_TYPES.STINGRAY, BUILDING_TYPES.MG_M2, BUILDING_TYPES.CIWS
     ]
 }
 
-const STACKABLE_TOP_TYPES = [BUILDING_TYPES.HESCO_SMALL, BUILDING_TYPES.HESCO_TALL, BUILDING_TYPES.HESCO_WALL, BUILDING_TYPES.DOOR];
-const STACKABLE_BASE_TYPES = [BUILDING_TYPES.RECON_TOWER, BUILDING_TYPES.INDIRECT_SHELTER, BUILDING_TYPES.BUNKER];
 
 const GRID_SIZE = 30;
 const COLS = 150;
@@ -151,6 +149,31 @@ window.onload = () => {
     resizeCanvas();
 }
 
+// Emoji shown in front of each building's name in the sidebar
+const BUILDING_ICONS = {
+    [BUILDING_TYPES.FOB_CENTER]: '🏠',
+    [BUILDING_TYPES.BREMER]: '⬜',
+    [BUILDING_TYPES.HESCO_SMALL]: '📦',
+    [BUILDING_TYPES.HESCO_TALL]: '📦',
+    [BUILDING_TYPES.HESCO_WALL]: '📦',
+    [BUILDING_TYPES.TANK_TRAP]: '✖️',
+    [BUILDING_TYPES.BARBED_WIRE]: '〰️',
+    [BUILDING_TYPES.DOOR]: '🚪',
+    [BUILDING_TYPES.GATE]: '🚧',
+    [BUILDING_TYPES.WOODEN_STEP]: '🟫',
+    [BUILDING_TYPES.INDIRECT_SHELTER]: '🛡️',
+    [BUILDING_TYPES.BUNKER]: '🛡️',
+    [BUILDING_TYPES.RECON_TOWER]: '👁️',
+    [BUILDING_TYPES.DRILL]: '🛢️',
+    [BUILDING_TYPES.REFUEL_STATION]: '⛽',
+    [BUILDING_TYPES.REPAIR_STATION]: '🔧',
+    [BUILDING_TYPES.MORTAR]: '💥',
+    [BUILDING_TYPES.TALON]: '✈️',
+    [BUILDING_TYPES.CIWS]: '✈️',
+    [BUILDING_TYPES.STINGRAY]: '🚀',
+    [BUILDING_TYPES.MG_M2]: '🔰',
+};
+
 function renderUI() {
     const parent = document.getElementById("buildables");
     Object.values(BUILDING_CATEGORIES).forEach((category) => {
@@ -171,7 +194,8 @@ function renderUI() {
 
             const name = document.createElement("span");
             name.classList.add("tool-name");
-            name.textContent = buildingInfo.name;
+            const icon = BUILDING_ICONS[building];
+            name.textContent = (icon ? icon + ' ' : '') + buildingInfo.name;
             btn.appendChild(name);
             const cost = document.createElement("span");
             cost.classList.add("tool-cost");
@@ -329,24 +353,13 @@ function coversRect(f, rects, buffer = 0) {
     return true;
 }
 
-// A door stands in the place of the wall block it is put on (same level, not on top of it)
-function doorReplaces(type, x, y, w, h, s) {
-    if (type !== BUILDING_TYPES.DOOR) return false;
-    const b = getStructureBounds(s);
-    if ((s.type === BUILDING_TYPES.HESCO_SMALL || s.type === BUILDING_TYPES.HESCO_TALL || s.type === BUILDING_TYPES.WOODEN_STEP) &&
-        Math.abs(s.x - x) < 0.5 && Math.abs(s.y - y) < 0.5 && Math.abs(b.w - w) < 0.1 && Math.abs(b.h - h) < 0.1) {
-        return true;
-    }
-    return s.type === BUILDING_TYPES.HESCO_WALL && isWithinBounds(x, y, w, h, b);
-}
-
 // Where would a building of this type, placed on this footprint, come to rest?
 // Returns { ok, z }. skip = structure(s) to ignore (e.g. the ones being moved).
 //   - nothing underneath: it stands on the ground (z = 0)
 //   - otherwise it rests on the highest surface under it, which must be one flat plane of
 //     equal-height structures that carries the ENTIRE footprint, every one of them
 //     canBeOverlapped, and the building itself must be canOverlap (Stack Mode on).
-//     With Stack Mode off only the old exceptions apply (hesco / door on a bunker, shelter or tower).
+//     With Stack Mode off nothing can be stacked.
 function placementSupport(x, y, w, h, type, skip = null) {
     if (x < 0 || y < 0 || x + w > COLS || y + h > ROWS) return { ok: false, z: 0 };
     const def = BUILDABLES[type];
@@ -358,21 +371,12 @@ function placementSupport(x, y, w, h, type, skip = null) {
     const touching = structures.filter(s => !isSkipped(s) && rectsIntersect(F, getStructureBounds(s), buffer));
     if (touching.length === 0) return fits(0);
 
-    const replaced = touching.filter(s => doorReplaces(type, x, y, w, h, s));
-    if (replaced.length) {
-        const z = Math.max(...replaced.map(s => s.z || 0));
-        const intruders = touching.filter(s => !replaced.includes(s) && topOf(s) > z + Z_EPS);
-        return intruders.length ? { ok: false, z: z } : fits(z);
-    }
-
     const surface = Math.max(...touching.map(topOf));
     const plane = touching.filter(s => Math.abs(topOf(s) - surface) < Z_EPS);
     if (!coversRect(F, plane.map(getStructureBounds), buffer)) return { ok: false, z: surface };
 
     const byFlags = allowOverlap && def.canOverlap && plane.every(s => BUILDABLES[s.type].canBeOverlapped);
-    const byLegacy = STACKABLE_TOP_TYPES.includes(type) && plane.length === 1 &&
-        STACKABLE_BASE_TYPES.includes(plane[0].type) && isWithinBounds(x, y, w, h, getStructureBounds(plane[0]));
-    if (!byFlags && !byLegacy) return { ok: false, z: surface };
+    if (!byFlags) return { ok: false, z: surface };
     return fits(surface);
 }
 
@@ -387,8 +391,6 @@ function restingGeometry(st) {
     const others = structures.filter(o => o !== st && rectsIntersect(b, getStructureBounds(o), buffer));
     for (const o of others) {
         if (topOf(o) > z + Z_EPS && (o.z || 0) < top - Z_EPS) {
-            const ob = getStructureBounds(o);
-            if (doorReplaces(st.type, b.x, b.y, b.w, b.h, o) || doorReplaces(o.type, ob.x, ob.y, ob.w, ob.h, st)) continue;
             return false;
         }
     }
@@ -574,9 +576,50 @@ function placeAt(gridX, gridY) {
     let b = getStructureBounds(tempObj);
     const sup = placementSupport(b.x, b.y, b.w, b.h, currentTool);
     if (!sup.ok || !isZVisible(sup.z)) return false;   // nothing can be built into a hidden layer
-    structures.push({ x: placeX, y: placeY, z: sup.z, type: currentTool, rotation: currentRotation });
+    const placed = { x: placeX, y: placeY, z: sup.z, type: currentTool, rotation: currentRotation };
+    structures.push(placed);
+    addAutoTopping(placed);
     updateStats();
     return true;
+}
+
+// Buildings that come with a block of small hescos already on their roof, centred (n x n)
+const AUTO_TOPPING = {
+    [BUILDING_TYPES.RECON_TOWER]: { type: BUILDING_TYPES.HESCO_SMALL, n: 2 },
+    [BUILDING_TYPES.INDIRECT_SHELTER]: { type: BUILDING_TYPES.HESCO_SMALL, n: 3 },
+};
+
+// An automatic roof hesco is free (part of the building's price) for as long as it still sits on the
+// roof of a building that comes with them. Moved elsewhere, fallen, or left without its building, it costs.
+function isFreeTopping(s) {
+    if (!s.auto) return false;
+    return structures.some(base => {
+        const rule = AUTO_TOPPING[base.type];
+        if (!rule || rule.type !== s.type || Math.abs(topOf(base) - (s.z || 0)) > Z_EPS) return false;
+        return isWithinBounds(s.x, s.y, 1, 1, getStructureBounds(base));
+    });
+}
+
+function addAutoTopping(base) {
+    const rule = AUTO_TOPPING[base.type];
+    if (!rule) return;
+    const b = getStructureBounds(base);
+    const ox = b.x + (b.w - rule.n) / 2;
+    const oy = b.y + (b.h - rule.n) / 2;
+    const keepMode = allowOverlap;
+    allowOverlap = true;   // the roof blocks come with the building, whatever Stack Mode is set to
+    try {
+    for (let j = 0; j < rule.n; j++) {
+        for (let i = 0; i < rule.n; i++) {
+            const x = ox + i, y = oy + j;
+            // use the normal stacking rules, so each block lands on the roof (and is skipped if it can't)
+            const sup = placementSupport(x, y, 1, 1, rule.type);
+            if (sup.ok) structures.push({ x, y, z: sup.z, type: rule.type, rotation: 0, auto: true });
+        }
+    }
+    } finally {
+        allowOverlap = keepMode;
+    }
 }
 
 // Places along the path from the last painted spot to the current mouse position
@@ -986,28 +1029,10 @@ function resetView() {
     draw();
 }
 
-function isStackedOnBase(s) {
-    if (!STACKABLE_TOP_TYPES.includes(s.type)) return false;
-    let b = getStructureBounds(s);
-    return structures.some(other => {
-        if (other === s || !STACKABLE_BASE_TYPES.includes(other.type)) return false;
-        let ob = getStructureBounds(other);
-        return isWithinBounds(b.x, b.y, b.w, b.h, ob);
-    });
-}
-
 function drawStructure(s, alpha = 1.0) {
     ctx.save();
     
-    let isStackedDoor = (s.type === BUILDING_TYPES.DOOR && structures.some(other => other !== s && Math.abs(other.x - s.x) < 0.1 && Math.abs(other.y - s.y) < 0.1 && (other.type === BUILDING_TYPES.HESCO_SMALL || other.type === BUILDING_TYPES.HESCO_TALL || other.type === BUILDING_TYPES.WOODEN_STEP)) ||
-        (s.type === BUILDING_TYPES.DOOR && structures.some(other => other !== s && other.type === BUILDING_TYPES.HESCO_SMALL && isWithinBounds(s.x, s.y, 1, 1, getStructureBounds(other)))));
-    if (isStackedDoor) {
-        ctx.globalAlpha = alpha * 0.6;
-    } else if (isStackedOnBase(s)) {
-        ctx.globalAlpha = alpha * (s.type === BUILDING_TYPES.DOOR ? 0.65 : 0.8);
-    } else {
-        ctx.globalAlpha = alpha;
-    }
+    ctx.globalAlpha = alpha;
 
     let def = BUILDABLES[s.type];
     let rot = s.rotation || 0;
@@ -1271,14 +1296,67 @@ function drawStructure(s, alpha = 1.0) {
             ctx.stroke();
             break;
 
-        case BUILDING_TYPES.REFUEL_STATION:
-            ctx.fillStyle = '#0369a1';
+        case BUILDING_TYPES.STINGRAY:   // lavender version of the mortar
+            ctx.fillStyle = '#b8a6e6';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#38bdf8';
+            ctx.strokeStyle = '#7c5cc4';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(4, 4, rw - 8, rh - 8);
+            ctx.fillStyle = '#9d88dc';
+            ctx.beginPath();
+            ctx.arc(rw / 2, rh / 2, rw / 3.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#6a4bb5';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = '#5b3fa8';
+            ctx.beginPath();
+            ctx.arc(rw / 2, rh / 2, 6, 0, Math.PI * 2);
+            ctx.fill();
+            break;
+
+        case BUILDING_TYPES.REFUEL_STATION:
+        case BUILDING_TYPES.REPAIR_STATION: {
+            const repair = s.type === BUILDING_TYPES.REPAIR_STATION;   // same look as the refuel station, in red
+            ctx.fillStyle = repair ? '#b91c1c' : '#0369a1';
+            ctx.fillRect(2, 2, rw - 4, rh - 4);
+            ctx.strokeStyle = repair ? '#f87171' : '#38bdf8';
             ctx.lineWidth = 1;
             for(let i = 6; i < rw; i += 8) {
                 ctx.beginPath(); ctx.moveTo(i, 2); ctx.lineTo(i, rh - 2); ctx.stroke();
             }
+            break;
+        }
+
+        case BUILDING_TYPES.GATE: {
+            // white gate, blue stripe down the middle, small square post (1/4 of a grid square) at each end
+            ctx.fillStyle = '#e2e8f0';
+            ctx.fillRect(2, 2, rw - 4, rh - 4);
+            const post = GRID_SIZE / 4;
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(2 + post, rh / 2);
+            ctx.lineTo(rw - 2 - post, rh / 2);
+            ctx.stroke();
+            ctx.fillStyle = '#38bdf8';
+            ctx.fillRect(2, (rh - post) / 2, post, post);
+            ctx.fillRect(rw - 2 - post, (rh - post) / 2, post, post);
+            break;
+        }
+
+        case BUILDING_TYPES.MG_M2:   // red triangle pointing up
+            ctx.fillStyle = '#dc2626';
+            ctx.beginPath();
+            ctx.moveTo(rw / 2, 3);
+            ctx.lineTo(rw - 3, rh - 3);
+            ctx.lineTo(3, rh - 3);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#7f1d1d';
+            ctx.lineWidth = 2;
+            ctx.lineJoin = 'round';
+            ctx.stroke();
             break;
 
         case BUILDING_TYPES.TALON:
@@ -1318,8 +1396,7 @@ function drawStructure(s, alpha = 1.0) {
     ctx.save();
     let actualCenterX = footCX;
     let actualCenterY = footCY;
-    ctx.translate(actualCenterX, actualCenterY);
-    ctx.rotate(-rot * Math.PI / 180);
+    ctx.translate(actualCenterX, actualCenterY);   // the world frame is already unrotated here, so text stays upright
 
     ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'center';
@@ -1328,10 +1405,6 @@ function drawStructure(s, alpha = 1.0) {
     if (s.type === BUILDING_TYPES.FOB_CENTER) {
         ctx.fillStyle = '#ffedd5';
         ctx.fillText('FOB', 0, 0);
-    } else if (s.type === BUILDING_TYPES.BREMER) {
-        ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 8px sans-serif';
-        ctx.fillText('BREMER', 0, 0);
     } else if (s.type === BUILDING_TYPES.HESCO_TALL) {
         ctx.fillStyle = '#fef08a';
         ctx.fillText('TALL', 0, 0);
@@ -1351,6 +1424,21 @@ function drawStructure(s, alpha = 1.0) {
     } else if (s.type === BUILDING_TYPES.MORTAR) {
         ctx.fillStyle = '#fef3c7';
         ctx.fillText('MORTAR', 0, 0);
+    } else if (s.type === BUILDING_TYPES.STINGRAY) {
+        ctx.fillStyle = '#1e1b3a';
+        ctx.fillText('STINGRAY', 0, 0);
+    } else if (s.type === BUILDING_TYPES.MG_M2) {
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 8px sans-serif';
+        // sits in the wider base part of the triangle, wherever the triangle points
+        const ang = rot * Math.PI / 180;
+        ctx.fillText('.50', -4 * Math.sin(ang), 4 * Math.cos(ang));
+    } else if (s.type === BUILDING_TYPES.REFUEL_STATION) {
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillText('REFUEL', 0, 0);
+    } else if (s.type === BUILDING_TYPES.REPAIR_STATION) {
+        ctx.fillStyle = '#fee2e2';
+        ctx.fillText('REPAIR', 0, 0);
     } else if (s.type === BUILDING_TYPES.DRILL) {
         ctx.fillStyle = '#fed7aa';
         ctx.fillText('OIL DRILL', 0, 0);
@@ -1518,7 +1606,7 @@ function updateStats() {
     structures.forEach(s => {
         let def = BUILDABLES[s.type];
         if (def) {
-            totalCost += def.supplyCost;
+            if (!isFreeTopping(s)) totalCost += def.supplyCost;
             counts[def.name] = (counts[def.name] || 0) + 1;
         }
     });
