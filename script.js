@@ -24,6 +24,7 @@ const BUILDING_CATEGORIES = {
     CORE: "Core Setup",
     WALLS_AND_BARRIERS: "Walls & Barriers (Press R to Rotate)",
     PREFABS_AND_HEAVY_STRUCTURES: "Prefabs & Heavy Structures",
+	WEAPONS: "CWIS, Mortars, etc",
 }
 
 const BUILDING_TYPES = {
@@ -43,7 +44,11 @@ const BUILDING_TYPES = {
     REFUEL_STATION: "REFUEL_STATION",
     TALON: "TALON",
     TANK_TRAP: "TANK_TRAP",
-    WOODEN_STEP: "WOODEN_STEP"
+    WOODEN_STEP: "WOODEN_STEP",
+	STINGRAY:"STINGRAY",
+	MG_M2:"MG_M2",
+	REPAIR_STATION:"REPAIR_STATION",
+	GATE:"GATE",
 }
 
 /** @type {Object.<string, Building>} */
@@ -62,24 +67,32 @@ const BUILDABLES = {
     [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', supplyCost: 161, w: 4, h: 4, canOverlap: false, canBeOverlapped: true },
     [BUILDING_TYPES.MORTAR]: { name: 'Mortar Emplacement', supplyCost: 481, w: 3, h: 3, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.DRILL]: { name: 'Oil Drill', supplyCost: 2201, w: 3, h: 4, canOverlap: false, canBeOverlapped: false },
-    [BUILDING_TYPES.REFUEL_STATION]: { name: 'Refuel Station', supplyCost: 161, w: 1, h: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.REFUEL_STATION]: { name: 'Refuel Station', supplyCost: 161, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.TALON]: { name: 'Talon 9K-SAM', supplyCost: 521, w: 2, h: 2, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.CIWS]: { name: 'Vanguard CIWS', supplyCost: 961, w: 4, h: 4, canOverlap: true, canBeOverlapped: false }
+	[BUILDING_TYPES.STINGRAY]: { name: 'Stingray', supplyCost: 521, w: 3, h: 3, canOverlap: true, canBeOverlapped: false }
+	[BUILDING_TYPES.MG_M2]: { name: '.50 Cal', supplyCost: 521, w: 1, h: 1, canOverlap: true, canBeOverlapped: false }
+	[BUILDING_TYPES.REPAIR_STATION]: { name: 'Repair Station', supplyCost: 161, w: 2, h: 2, canOverlap: true, canBeOverlapped: false }
+	[BUILDING_TYPES.GATE]: { name: 'Gate', supplyCost: 161, w: 4, h: 1, canOverlap: false, canBeOverlapped: false }
 };
 
 const BUILDINGS_BY_CATEGORY = {
     [BUILDING_CATEGORIES.CORE]: [BUILDING_TYPES.FOB_CENTER],
     [BUILDING_CATEGORIES.WALLS_AND_BARRIERS]: [
-        BUILDING_TYPES.BREMER, BUILDING_TYPES.HESCO_SMALL,
-        BUILDING_TYPES.HESCO_TALL, BUILDING_TYPES.HESCO_WALL,
+        BUILDING_TYPES.BREMER, BUILDING_TYPES.HESCO_WALL,
+        BUILDING_TYPES.HESCO_TALL, BUILDING_TYPES.HESCO_SMALL,
         BUILDING_TYPES.TANK_TRAP, BUILDING_TYPES.BARBED_WIRE,
-        BUILDING_TYPES.DOOR, BUILDING_TYPES.WOODEN_STEP
+        BUILDING_TYPES.DOOR, BUILDING_TYPES.GATE,
+		BUILDING_TYPES.WOODEN_STEP
     ],
     [BUILDING_CATEGORIES.PREFABS_AND_HEAVY_STRUCTURES]: [
         BUILDING_TYPES.INDIRECT_SHELTER, BUILDING_TYPES.BUNKER,
-        BUILDING_TYPES.RECON_TOWER, BUILDING_TYPES.MORTAR,
-        BUILDING_TYPES.DRILL, BUILDING_TYPES.REFUEL_STATION,
-        BUILDING_TYPES.TALON, BUILDING_TYPES.CIWS
+        BUILDING_TYPES.RECON_TOWER,BUILDING_TYPES.DRILL, 
+		BUILDING_TYPES.REFUEL_STATION, BUILDING_TYPES.REPAIR_STATION
+    ]
+	BUILDING_CATEGORIES.WEAPONS]: [
+		BUILDING_TYPES.MORTAR, BUILDING_TYPES.TALON,
+		BUILDING_TYPES.MG_M2, BUILDING_TYPES.CIWS
     ]
 }
 
