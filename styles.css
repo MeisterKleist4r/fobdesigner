@@ -145,6 +145,12 @@ sidebar {
     overflow-y: auto;
 }
 
+#buildables {
+    display: flex;
+    gap: 12px;
+    flex-direction: column;
+}
+
 .section-title {
     font-size: 0.75rem;
     text-transform: uppercase;
