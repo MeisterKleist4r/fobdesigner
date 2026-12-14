@@ -72,6 +72,61 @@ header h1 {
     color: var(--accent);
 }
 
+/* Header stat dropdowns */
+.stat-dropdown {
+    position: relative;
+    padding: 0;
+}
+
+.stat-toggle {
+    background: none;
+    border: none;
+    color: inherit;
+    font: inherit;
+    padding: 4px 10px;
+    cursor: pointer;
+    display: block;
+}
+
+.stat-caret {
+    font-size: 0.7rem;
+    opacity: 0.7;
+}
+
+.stat-menu {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 220px;
+    max-height: 60vh;
+    overflow-y: auto;
+    margin: 0;
+    padding: 6px 0;
+    list-style: none;
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    z-index: 100;
+}
+
+.stat-dropdown.open .stat-menu {
+    display: block;
+}
+
+.stat-menu li {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 5px 14px;
+    white-space: nowrap;
+}
+
+.stat-menu li.empty {
+    opacity: 0.6;
+}
+
 .main-container {
     display: flex;
     flex: 1;
@@ -204,10 +259,17 @@ canvas {
     display: block;
 }
 
-.canvas-controls {
+.canvas-controls-row {
     position: absolute;
     bottom: 20px;
     right: 20px;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    z-index: 10;
+}
+
+.canvas-controls {
     display: flex;
     gap: 6px;
     background: var(--panel-bg);
@@ -275,4 +337,49 @@ canvas {
     font-size: 0.75rem;
     color: var(--text-muted);
     line-height: 1.4;
+}
+
+/* Layer view: sits just above the camera controls, shown only when something is stacked above layer 1 */
+.layer-controls {
+    position: absolute;
+    bottom: 76px;
+    right: 20px;
+    flex-direction: column-reverse;
+    align-items: center;
+    gap: 6px;
+    background: var(--panel-bg);
+    padding: 6px;
+    border-radius: 6px;
+    border: 1px solid var(--panel-border);
+    z-index: 10;
+}
+
+.layer-title {
+    font-size: 0.6rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--text-muted);
+}
+
+.layer-btn.active {
+    border-color: var(--accent);
+    background: rgba(217, 119, 6, 0.15);
+}
+
+/* Layer View: toggle for showing the layers below the selected one faintly */
+.ghost-toggle {
+    width: auto;
+    padding: 0 10px;
+    font-size: 0.8rem;
+    white-space: nowrap;
+}
+
+.ghost-toggle.active {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+/* has no effect unless Layer View is on */
+.ghost-toggle.inactive {
+    opacity: 0.5;
 }
