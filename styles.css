@@ -123,6 +123,11 @@ header h1 {
     white-space: nowrap;
 }
 
+.stat-menu li .stat-sub {
+    color: var(--text-muted);
+    font-weight: normal;
+}
+
 .stat-menu li.empty {
     opacity: 0.6;
 }
