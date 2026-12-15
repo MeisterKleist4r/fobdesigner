@@ -51,6 +51,7 @@ const BUILDING_TYPES = {
     TALON: "TALON",
     TANK_TRAP: "TANK_TRAP",
     WOODEN_STEP: "WOODEN_STEP",
+    SANDBAG: "SANDBAG",
 	STINGRAY:"STINGRAY",
 	MG_M2:"MG_M2",
 	REPAIR_STATION:"REPAIR_STATION",
@@ -68,6 +69,7 @@ const BUILDABLES = {
     [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', supplyCost: 7, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.DOOR]: { name: 'Door', supplyCost: 65, w: 1, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.WOODEN_STEP]: { name: 'Wooden Step', supplyCost: 13, w: 1, h: 1, height: 0.25, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.SANDBAG]: { name: 'Sandbag', supplyCost: 13, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.INDIRECT_SHELTER]: { name: 'Indirect Fire Shelter', supplyCost: 161, w: 5, h: 5, height: 2, canOverlap: false, canBeOverlapped: true },
     [BUILDING_TYPES.BUNKER]: { name: 'Bunker', supplyCost: 161, w: 4, h: 4, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', supplyCost: 161, w: 4, h: 4, height: 4, canOverlap: false, canBeOverlapped: true },
@@ -89,7 +91,7 @@ const BUILDINGS_BY_CATEGORY = {
         BUILDING_TYPES.HESCO_TALL, BUILDING_TYPES.HESCO_SMALL,
         BUILDING_TYPES.TANK_TRAP, BUILDING_TYPES.BARBED_WIRE,
         BUILDING_TYPES.DOOR, BUILDING_TYPES.GATE,
-		BUILDING_TYPES.WOODEN_STEP
+		BUILDING_TYPES.WOODEN_STEP, BUILDING_TYPES.SANDBAG
     ],
     [BUILDING_CATEGORIES.PREFABS_AND_HEAVY_STRUCTURES]: [
         BUILDING_TYPES.INDIRECT_SHELTER, BUILDING_TYPES.BUNKER,
@@ -161,6 +163,7 @@ const BUILDING_ICONS = {
     [BUILDING_TYPES.DOOR]: '🚪',
     [BUILDING_TYPES.GATE]: '🚧',
     [BUILDING_TYPES.WOODEN_STEP]: '🟫',
+    [BUILDING_TYPES.SANDBAG]: '🟨',
     [BUILDING_TYPES.INDIRECT_SHELTER]: '🛡️',
     [BUILDING_TYPES.BUNKER]: '🛡️',
     [BUILDING_TYPES.RECON_TOWER]: '👁️',
@@ -591,9 +594,9 @@ const AUTO_TOPPING = {
 
 // An automatic roof hesco is free (part of the building's price) for as long as it still sits on the
 // roof of a building that comes with them. Moved elsewhere, fallen, or left without its building, it costs.
-function isFreeTopping(s) {
+function isFreeTopping(s, pool = structures) {
     if (!s.auto) return false;
-    return structures.some(base => {
+    return pool.some(base => {
         const rule = AUTO_TOPPING[base.type];
         if (!rule || rule.type !== s.type || Math.abs(topOf(base) - (s.z || 0)) > Z_EPS) return false;
         return isWithinBounds(s.x, s.y, 1, 1, getStructureBounds(base));
@@ -692,6 +695,164 @@ function setMode(mode, element) {
     draw();
 }
 
+// ---------------------------------------------------------------------------
+// Action history (undo / redo), limited to the most recent HISTORY_LIMIT (20) actions.
+// An action is one completed user operation: a click placement, a whole paint or erase drag,
+// a whole group-move drag, a key press (rotate / delete / nudge), Clear All, or an import.
+// Each action is stored as a snapshot of the layout from just before it.
+// ---------------------------------------------------------------------------
+const HISTORY_LIMIT = 20;
+const NUDGE_MERGE_MS = 700;   // arrow-key presses this close together count as one action
+let undoStack = [];
+let redoStack = [];
+let pendingSnapshot = null;
+let pendingKind = null;
+let lastActionKind = null;
+let lastActionTime = 0;
+
+function takeSnapshot() {
+    return {
+        data: JSON.stringify(structures),
+        sel: selectedStructures.map(st => structures.indexOf(st)).filter(i => i >= 0),
+    };
+}
+
+function restoreSnapshot(snap) {
+    structures = JSON.parse(snap.data);
+    selectedStructures = snap.sel.map(i => structures[i]).filter(Boolean);
+    updateStats();
+    lastLayerUiKey = '';
+    draw();
+}
+
+// Remember the layout before something may change it
+function beginAction(kind) {
+    if (pendingSnapshot) commitAction();   // never lose an action that hasn't been closed yet
+    pendingSnapshot = takeSnapshot();
+    pendingKind = kind || null;
+}
+
+// If the layout really changed since beginAction(), record it as one undoable action
+function commitAction() {
+    if (!pendingSnapshot) return;
+    const before = pendingSnapshot, kind = pendingKind;
+    pendingSnapshot = null;
+    pendingKind = null;
+    if (before.data === JSON.stringify(structures)) return;   // nothing changed (e.g. a click that only selected)
+    const now = Date.now();
+    redoStack = [];
+    if (kind && kind === lastActionKind && now - lastActionTime < NUDGE_MERGE_MS && undoStack.length) {
+        lastActionTime = now;   // keep extending the previous action
+        return;
+    }
+    undoStack.push(before);
+    if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+    lastActionKind = kind || null;
+    lastActionTime = now;
+}
+
+function undo() {
+    if (!undoStack.length || isMouseDown) return;
+    redoStack.push(takeSnapshot());
+    if (redoStack.length > HISTORY_LIMIT) redoStack.shift();
+    lastActionKind = null;
+    restoreSnapshot(undoStack.pop());
+}
+
+function redo() {
+    if (!redoStack.length || isMouseDown) return;
+    undoStack.push(takeSnapshot());
+    if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+    lastActionKind = null;
+    restoreSnapshot(redoStack.pop());
+}
+
+// ---------------------------------------------------------------------------
+// Copy / paste of the selection (Ctrl+C / Ctrl+V). A paste is one undoable action.
+// ---------------------------------------------------------------------------
+let clipboard = null;   // { items: [{ type, rotation, x, y, z, auto }], w, h }  (positions as they were copied)
+
+function copySelection() {
+    if (!selectedStructures.length) return false;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    selectedStructures.forEach(st => {
+        const b = getStructureBounds(st);
+        x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
+        x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
+    });
+    clipboard = {
+        x0, y0, w: x1 - x0, h: y1 - y0,
+        items: selectedStructures.map(st => ({
+            type: st.type, rotation: st.rotation || 0, x: st.x, y: st.y, z: st.z || 0,
+            // a roof hesco stays free only if the building it sits on is copied along with it
+            auto: !!st.auto && isFreeTopping(st, selectedStructures),
+        })),
+    };
+    return true;
+}
+
+// Pastes at the mouse cursor (or beside the original if the cursor is off the canvas).
+// The pasted block follows the normal stacking rules, as a rigid group; if the spot is not
+// valid it is moved to the nearest spot that is. Returns true if something was pasted.
+function pasteClipboard() {
+    if (!clipboard || !clipboard.items.length) return false;
+    const news = clipboard.items.map(it => {
+        const st = { x: it.x, y: it.y, z: it.z, type: it.type, rotation: it.rotation };
+        if (it.auto) st.auto = true;
+        return st;
+    });
+    structures.push(...news);
+    const origins = news.map(st => ({ st: st, x: st.x, y: st.y, z: st.z, above: [] }));
+    const carried = carriedFlags(news);
+
+    const aimX = isMouseOverCanvas ? mouseCanvasX - clipboard.w / 2 : clipboard.x0 + 2;
+    const aimY = isMouseOverCanvas ? mouseCanvasY - clipboard.h / 2 : clipboard.y0 + 2;
+    const baseDx = (snapMode ? Math.round(aimX) : aimX) - clipboard.x0;
+    const baseDy = (snapMode ? Math.round(aimY) : aimY) - clipboard.y0;
+
+    // candidate offsets: the aimed spot first, then rings of spots around it, nearest first
+    const R = 10, cands = [[0, 0]];
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (dx || dy) cands.push([dx, dy]);
+    cands.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+
+    for (const [dx, dy] of cands) {
+        if (tryGroupPlacement(origins, carried, baseDx + dx, baseDy + dy) && news.every(isVisible)) {
+            selectedStructures = news;   // the pasted objects become the selection (the old one is cleared)
+            if (news.length === 1) currentRotation = news[0].rotation || 0;
+            updateStats();
+            draw();
+            return true;
+        }
+    }
+    structures = structures.filter(st => !news.includes(st));   // nowhere to put it: leave everything as it was
+    draw();
+    return false;
+}
+
+// Runs before the main key handler below: Ctrl+Z / Ctrl+Y, Ctrl+C / Ctrl+V, and bracket the layout-changing keys
+window.addEventListener('keydown', (e) => {
+    const tag = e.target && e.target.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;   // leave the browser's own undo alone while typing
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
+    if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); return; }
+    if (mod && k === 'c' && !e.shiftKey) { e.preventDefault(); copySelection(); return; }
+    if (mod && k === 'v' && !e.shiftKey) {
+        e.preventDefault();
+        beginAction();
+        pasteClipboard();
+        commitAction();
+        return;
+    }
+    if (mod || e.altKey) return;
+    const nudge = e.key.startsWith('Arrow');
+    if (nudge || k === 'r' || e.key === 'Delete' || e.key === 'Backspace') {
+        beginAction(nudge ? 'nudge' : null);
+        setTimeout(() => commitAction(), 0);   // after the main handler has run
+    }
+});
+
 window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
     if (tag === 'TEXTAREA' || tag === 'INPUT') return;   // don't act while typing (e.g. blueprint box)
@@ -749,6 +910,7 @@ function setupListeners () {
     });
 
     canvas.addEventListener('mousedown', (e) => {
+        beginAction();
         isMouseDown = true;
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
@@ -1018,6 +1180,7 @@ window.addEventListener('mouseup', (e) => {
         draw();
     }
     isMouseDown = false;
+    commitAction();
 });
 
 function zoomIn() { scale = Math.min(3.0, scale * 1.2); draw(); }
@@ -1175,6 +1338,17 @@ function drawStructure(s, alpha = 1.0) {
             ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
             ctx.stroke();
             break;
+
+        case BUILDING_TYPES.SANDBAG: {
+            // a yellow bar, a third of a grid square thick, running the full length of both squares
+            const bar = GRID_SIZE / 3;
+            ctx.fillStyle = '#facc15';
+            ctx.fillRect((rw - bar) / 2, 0, bar, rh);
+            ctx.strokeStyle = '#ca9a04';   // slightly darker yellow
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect((rw - bar) / 2 + 0.75, 0.75, bar - 1.5, rh - 1.5);
+            break;
+        }
 
         case BUILDING_TYPES.WOODEN_STEP:
             ctx.fillStyle = '#78350f';
@@ -1525,6 +1699,20 @@ function draw() {
     ctx.lineWidth = 2.5;
     ctx.strokeRect(0, 0, COLS * GRID_SIZE, ROWS * GRID_SIZE);
 
+    // Dashed 81x81 tile outline around each FOB, with the FOB in the centre (drawn under everything)
+    structures.filter(st => st.type === BUILDING_TYPES.FOB_CENTER && isVisible(st)).forEach(fob => {
+        const fb = getStructureBounds(fob);
+        const half = FOB_AREA_TILES / 2;
+        const left = (fb.x + fb.w / 2 - half) * GRID_SIZE;
+        const top = (fb.y + fb.h / 2 - half) * GRID_SIZE;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+        ctx.lineWidth = 2 / scale;                       // same thickness on screen at any zoom
+        ctx.setLineDash([12 / scale, 8 / scale]);
+        ctx.strokeRect(left, top, FOB_AREA_TILES * GRID_SIZE, FOB_AREA_TILES * GRID_SIZE);
+        ctx.restore();
+    });
+
     const selectedSet = new Set(selectedStructures);
     // lowest layer first, then doors over walls over the rest; hidden layers are skipped
     let sortedStructures = structures.filter(s => isVisible(s) || isGhost(s))
@@ -1581,18 +1769,27 @@ function draw() {
     syncLayerUI(layersUsed);
 }
 
+const FOB_AREA_TILES = 81;   // side of the dashed outline drawn around the FOB
 const SUPPLIES_PER_PALLET = 1800;
 const PALLETS_PER_URAL = 2;
 
-function menuRow(menu, label, value) {
+function menuRow(menu, label, value, sub) {
     const li = document.createElement('li');
     const a = document.createElement('span');
     a.textContent = label;
     li.appendChild(a);
     if (value !== undefined) {
         const b = document.createElement('span');
-        b.className = 'stat-value';
-        b.textContent = value;
+        const v = document.createElement('span');
+        v.className = 'stat-value';
+        v.textContent = value;
+        b.appendChild(v);
+        if (sub !== undefined) {   // e.g. the supply cost, in a quiet colour after the amount
+            const c = document.createElement('span');
+            c.className = 'stat-sub';
+            c.textContent = ' (' + sub + ')';
+            b.appendChild(c);
+        }
         li.appendChild(b);
     }
     menu.appendChild(li);
@@ -1602,12 +1799,15 @@ function menuRow(menu, label, value) {
 function updateStats() {
     let totalCost = 0;
     const counts = {};
+    const costs = {};
 
     structures.forEach(s => {
         let def = BUILDABLES[s.type];
         if (def) {
-            if (!isFreeTopping(s)) totalCost += def.supplyCost;
+            const cost = isFreeTopping(s) ? 0 : def.supplyCost;
+            totalCost += cost;
             counts[def.name] = (counts[def.name] || 0) + 1;
+            costs[def.name] = (costs[def.name] || 0) + cost;
         }
     });
 
@@ -1627,7 +1827,7 @@ function updateStats() {
     list.textContent = '';
     const names = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
     if (names.length === 0) menuRow(list, 'No structures placed').classList.add('empty');
-    names.forEach(n => menuRow(list, n, counts[n]));
+    names.forEach(n => menuRow(list, n, counts[n], costs[n]));
 }
 
 function toggleStatDropdown(id, e) {
@@ -1650,10 +1850,12 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeStatDro
 
 function clearGrid() {
     if (confirm("Are you sure you want to clear your FOB layout?")) {
+        beginAction();
         structures = [];
         selectedStructures = [];
         updateStats();
         draw();
+        commitAction();
     }
 }
 
@@ -1694,10 +1896,13 @@ function importBlueprint() {
     try {
         const parsed = JSON.parse(document.getElementById('blueprintCode').value);
         if (Array.isArray(parsed)) {
-            structures = withHeights(parsed);
+            beginAction();
+            const imported = withHeights(parsed);
+            structures = imported;
             selectedStructures = [];
             updateStats();
             draw();
+            commitAction();
             closeExportModal();
         } else {
             alert('Invalid blueprint format.');
