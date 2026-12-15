@@ -11,6 +11,7 @@
 
     <header>
         <h1>🛡️ WARDOGS FOB Designer <span class="credit-text">@MeisterKleisterHeisstEr @Metzkermeister @Archie the inventor</span></h1>
+        <input type="text" id="blueprint-name" class="blueprint-name" placeholder="Enter your FOB name here." maxlength="40" autocomplete="off" spellcheck="false" aria-label="Blueprint name" oninput="onBlueprintNameInput()" onkeydown="if (event.key === 'Enter') this.blur()">
         <div class="stats-bar">
             <div class="stat-item stat-dropdown" id="dd-supplies">
                 <button type="button" class="stat-toggle" onclick="toggleStatDropdown('dd-supplies', event)" aria-haspopup="true" aria-expanded="false">Build Supplies: <span id="stat-materials" class="stat-value">0</span> <span class="stat-caret">▾</span></button>
@@ -64,6 +65,25 @@
         <div class="canvas-container" id="canvas-container">
             <canvas id="fobCanvas"></canvas>
             <div class="layer-controls" id="layer-controls" style="display: none;"></div>
+            <div class="info-corner" id="info-corner">
+                <div class="info-panel" id="info-panel" role="dialog" aria-label="Keyboard shortcuts" style="display: none;">
+                    <div class="info-title">Keyboard shortcuts</div>
+                    <table class="info-table">
+                        <tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>Undo (last 20 actions)</td></tr>
+                        <tr><td><kbd>Ctrl</kbd> <kbd>Y</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd></td><td>Redo</td></tr>
+                        <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd></td><td>Copy the selection</td></tr>
+                        <tr><td><kbd>Ctrl</kbd> <kbd>V</kbd></td><td>Paste at the mouse cursor</td></tr>
+                        <tr><td><kbd>R</kbd></td><td>Rotate the selection, or the object you are about to place</td></tr>
+                        <tr><td><kbd>Del</kbd> or <kbd>Backspace</kbd></td><td>Delete the selection</td></tr>
+                        <tr><td><kbd>&larr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&rarr;</kbd></td><td>Move the selection (1 tile with Snap, &frac14; tile without)</td></tr>
+                        <tr><td><kbd>Esc</kbd></td><td>Close menus and this panel</td></tr>
+                    </table>
+                    <div class="info-note">On Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>. Shortcuts are off while typing in a text field.</div>
+                </div>
+                <div class="canvas-controls">
+                    <button class="icon-btn info-btn" id="btn-info" onclick="toggleInfoPanel(event)" title="Keyboard shortcuts" aria-haspopup="dialog" aria-expanded="false">i</button>
+                </div>
+            </div>
             <div class="canvas-controls-row">
                 <div class="canvas-controls">
                     <button class="icon-btn ghost-toggle" id="btn-total-height" onclick="toggleTotalHeight()" title="Height tags show the object's total height (top edge) instead of how far it is raised">📏 Total Height</button>
@@ -86,6 +106,11 @@
             <h3>FOB Blueprint JSON</h3>
             <p class="legend">Copy this code to share your Wardogs FOB layout with teammates, or paste a blueprint code below to load it.</p>
             <textarea id="blueprintCode"></textarea>
+            <input type="file" id="blueprintFile" accept=".json,application/json" style="display: none;" onchange="onBlueprintFileChosen(this)">
+            <div style="display: flex; gap: 10px;">
+                <button class="btn" style="flex:1;" onclick="downloadBlueprint()">Download .json</button>
+                <button class="btn" style="flex:1;" onclick="chooseBlueprintFile()">Load from file</button>
+            </div>
             <div style="display: flex; gap: 10px;">
                 <button class="btn btn-primary" style="flex:1;" onclick="importBlueprint()">Import Blueprint</button>
                 <button class="btn" style="flex:1;" onclick="closeExportModal()">Close</button>
