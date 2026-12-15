@@ -69,7 +69,7 @@ const BUILDABLES = {
     [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', supplyCost: 7, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.DOOR]: { name: 'Door', supplyCost: 65, w: 1, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.WOODEN_STEP]: { name: 'Wooden Step', supplyCost: 13, w: 1, h: 1, height: 0.25, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.SANDBAG]: { name: 'Sandbag', supplyCost: 13, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false},
+    [BUILDING_TYPES.SANDBAG]: { name: 'Sandbag', supplyCost: 13, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.INDIRECT_SHELTER]: { name: 'Indirect Fire Shelter', supplyCost: 161, w: 5, h: 5, height: 2, canOverlap: false, canBeOverlapped: true },
     [BUILDING_TYPES.BUNKER]: { name: 'Bunker', supplyCost: 161, w: 4, h: 4, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', supplyCost: 161, w: 4, h: 4, height: 4, canOverlap: false, canBeOverlapped: true },
@@ -145,11 +145,62 @@ window.onload = () => {
     setupListeners();
     renderUI();
     renderLayerButtons();
+    loadSavedLayout();
     updateStats();
     // Initialize with default tool (Forward Base)
     selectTool(BUILDING_TYPES.FOB_CENTER, document.querySelector('[data-id="FOB_CENTER"]'));
     resizeCanvas();
 }
+
+// ---- Persistence: the current layout is kept in localStorage ----
+const STORAGE_KEY = 'wardogs-fob-designer-layout-v1';
+
+function saveLayout() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(structures)); } catch (e) { /* storage blocked or full */ }
+}
+
+const NAME_STORAGE_KEY = 'wardogs-fob-designer-name-v1';
+
+function getBlueprintName() {
+    const el = document.getElementById('blueprint-name');
+    return el ? el.value.trim() : '';
+}
+
+function setBlueprintName(name) {
+    const el = document.getElementById('blueprint-name');
+    if (el) el.value = typeof name === 'string' ? name.slice(0, 40) : '';
+    saveBlueprintName();
+}
+
+function saveBlueprintName() {
+    try { localStorage.setItem(NAME_STORAGE_KEY, getBlueprintName()); } catch (e) { /* storage blocked */ }
+}
+
+function onBlueprintNameInput() { saveBlueprintName(); }
+
+function loadSavedName() {
+    try {
+        const name = localStorage.getItem(NAME_STORAGE_KEY);
+        const el = document.getElementById('blueprint-name');
+        if (el && typeof name === 'string') el.value = name.slice(0, 40);
+    } catch (e) { /* ignore */ }
+}
+
+function loadSavedLayout() {
+    loadSavedName();
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return;
+        const valid = parsed.filter(o => o && BUILDABLES[o.type] &&
+            Number.isFinite(o.x) && Number.isFinite(o.y));
+        structures = withHeights(valid);
+        selectedStructures = [];
+    } catch (e) { /* missing or broken save: start empty */ }
+}
+
+window.addEventListener('pagehide', saveLayout);
 
 // Emoji shown in front of each building's name in the sidebar
 const BUILDING_ICONS = {
@@ -720,6 +771,7 @@ function takeSnapshot() {
 function restoreSnapshot(snap) {
     structures = JSON.parse(snap.data);
     selectedStructures = snap.sel.map(i => structures[i]).filter(Boolean);
+    saveLayout();
     updateStats();
     lastLayerUiKey = '';
     draw();
@@ -739,6 +791,7 @@ function commitAction() {
     pendingSnapshot = null;
     pendingKind = null;
     if (before.data === JSON.stringify(structures)) return;   // nothing changed (e.g. a click that only selected)
+    saveLayout();
     const now = Date.now();
     redoStack = [];
     if (kind && kind === lastActionKind && now - lastActionTime < NUDGE_MERGE_MS && undoStack.length) {
@@ -1848,6 +1901,24 @@ function closeStatDropdowns() {
 document.addEventListener('mousedown', e => { if (!e.target.closest('.stat-dropdown')) closeStatDropdowns(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeStatDropdowns(); });
 
+// Info button: shows or hides the keyboard shortcut overlay
+function setInfoPanel(open) {
+    const panel = document.getElementById('info-panel');
+    const btn = document.getElementById('btn-info');
+    if (!panel || !btn) return;
+    panel.style.display = open ? 'block' : 'none';
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function toggleInfoPanel(event) {
+    if (event) event.stopPropagation();
+    const panel = document.getElementById('info-panel');
+    setInfoPanel(panel.style.display === 'none');
+}
+
+document.addEventListener('mousedown', e => { if (!e.target.closest('#info-corner')) setInfoPanel(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') setInfoPanel(false); });
+
 function clearGrid() {
     if (confirm("Are you sure you want to clear your FOB layout?")) {
         beginAction();
@@ -1860,7 +1931,7 @@ function clearGrid() {
 }
 
 function openExportModal() {
-    const data = JSON.stringify(structures, null, 2);
+    const data = JSON.stringify({ name: getBlueprintName(), structures: structures }, null, 2);
     document.getElementById('blueprintCode').value = data;
     document.getElementById('exportModal').style.display = 'flex';
 }
@@ -1892,22 +1963,61 @@ function withHeights(list) {
     return placed;
 }
 
-function importBlueprint() {
+// Loads blueprint JSON text (pasted or read from a file). Returns true when it was loaded.
+function loadBlueprintText(text) {
     try {
-        const parsed = JSON.parse(document.getElementById('blueprintCode').value);
-        if (Array.isArray(parsed)) {
-            beginAction();
-            const imported = withHeights(parsed);
-            structures = imported;
-            selectedStructures = [];
-            updateStats();
-            draw();
-            commitAction();
-            closeExportModal();
-        } else {
-            alert('Invalid blueprint format.');
-        }
+        const parsed = JSON.parse(text);
+        // New format: { name, structures }. Older blueprints are a plain list of structures.
+        const list = Array.isArray(parsed) ? parsed
+            : (parsed && Array.isArray(parsed.structures) ? parsed.structures : null);
+        if (!list) { alert('Invalid blueprint format.'); return false; }
+        // Keep only entries the designer knows how to place and draw
+        const valid = list.filter(o => o && BUILDABLES[o.type] && Number.isFinite(o.x) && Number.isFinite(o.y));
+        beginAction();
+        if (!Array.isArray(parsed)) setBlueprintName(parsed.name);
+        structures = withHeights(valid);
+        selectedStructures = [];
+        updateStats();
+        draw();
+        commitAction();
+        closeExportModal();
+        return true;
     } catch (err) {
         alert('Error parsing JSON blueprint code.');
+        return false;
     }
+}
+
+function importBlueprint() {
+    loadBlueprintText(document.getElementById('blueprintCode').value);
+}
+
+// Download the current blueprint as a .json file named after the blueprint
+function downloadBlueprint() {
+    const data = JSON.stringify({ name: getBlueprintName(), structures: structures }, null, 2);
+    const base = getBlueprintName().replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'wardogs-fob';
+    const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = base + '.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Pick a .json file and load it straight away
+function chooseBlueprintFile() {
+    const input = document.getElementById('blueprintFile');
+    input.value = '';   // so picking the same file twice still fires
+    input.click();
+}
+
+function onBlueprintFileChosen(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => loadBlueprintText(String(reader.result));
+    reader.onerror = () => alert('Could not read that file.');
+    reader.readAsText(file);
 }
