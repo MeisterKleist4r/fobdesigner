@@ -69,7 +69,7 @@ const BUILDABLES = {
     [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', supplyCost: 7, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.DOOR]: { name: 'Door', supplyCost: 65, w: 1, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.WOODEN_STEP]: { name: 'Wooden Step', supplyCost: 13, w: 1, h: 1, height: 0.25, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.SANDBAG]: { name: 'Sandbag', supplyCost: 13, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: true },
+    [BUILDING_TYPES.SANDBAG]: { name: 'Sandbag', supplyCost: 13, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false},
     [BUILDING_TYPES.INDIRECT_SHELTER]: { name: 'Indirect Fire Shelter', supplyCost: 161, w: 5, h: 5, height: 2, canOverlap: false, canBeOverlapped: true },
     [BUILDING_TYPES.BUNKER]: { name: 'Bunker', supplyCost: 161, w: 4, h: 4, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', supplyCost: 161, w: 4, h: 4, height: 4, canOverlap: false, canBeOverlapped: true },
