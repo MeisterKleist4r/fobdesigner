@@ -125,6 +125,8 @@ let groupScreenX = 0, groupScreenY = 0;
 let groupOrigins = [];
 let groupCarried = [];
 
+let mouseScreenX = 0, mouseScreenY = 0;
+let mouseButtons = 0, mouseShift = false;   // last known button and Shift state, so a held button keeps acting while the camera moves   // last mouse position on the canvas, in screen pixels
 let mouseCanvasX = 0;
 let mouseCanvasY = 0;
 let isMouseOverCanvas = false;
@@ -503,6 +505,56 @@ function tryGroupPlacement(origins, carried, ddx, ddy) {
     if (delta === null) delta = 0;
     origins.forEach(o => { o.st.z = o.z + delta; });
     return group.every(restingGeometry);
+}
+
+// ---- Rotating a group ----
+// R turns the whole selection 90 degrees clockwise around one pivot, the centre of the selection's footprint, and
+// turns every member by 90 degrees as well, so the group keeps its shape. Footprints are axis-aligned boxes, so
+// a group always turns in 90 degree steps. With Snap on (and a group that sits on the grid) the pivot is moved by
+// at most half a tile so that every member lands exactly on the grid. The pivot is remembered between presses, so
+// four presses in a row bring the group back exactly where it started.
+let rotationPivot = null;
+function groupStamp(group) {
+    return group.map(st => st.x + ',' + st.y + ',' + (st.rotation || 0)).join(';');
+}
+function rotateSelectionGroup() {
+    const group = selectedStructures.slice();
+    const saved = group.map(st => ({ st: st, x: st.x, y: st.y, z: st.z || 0, rot: st.rotation || 0 }));
+    const origins = selectionOrigins();                  // what rests on the group is worked out from where it is now
+    const carried = carriedFlags(group);
+
+    let pivot;
+    if (rotationPivot && rotationPivot.stamp === groupStamp(group) && rotationPivot.members.length === group.length &&
+        group.every((st, i) => st === rotationPivot.members[i])) {
+        pivot = rotationPivot;                           // pressing R again: keep turning around the same point
+    } else {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        group.forEach(st => {
+            const b = getStructureBounds(st);
+            x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
+        });
+        let px = (x0 + x1) / 2, py = (y0 + y1) / 2;
+        const onGrid = group.every(st => Math.abs(st.x - Math.round(st.x)) < 1e-6 && Math.abs(st.y - Math.round(st.y)) < 1e-6);
+        // a 90 degree turn keeps the grid only around a tile corner or a tile centre, not around a tile edge
+        if (snapMode && onGrid && Math.abs(((px * 2) % 2) - ((py * 2) % 2)) > 1e-6) py += 0.5;
+        pivot = { x: px, y: py };
+    }
+
+    // every member's centre turns clockwise around the pivot, and the member's own rotation goes up by 90
+    const rel = group.map(st => { const b = getStructureBounds(st); return { dx: b.x + b.w / 2 - pivot.x, dy: b.y + b.h / 2 - pivot.y }; });
+    group.forEach((st, i) => {
+        st.rotation = ((st.rotation || 0) + 90) % 360;
+        const nb = getStructureBounds(st);               // its footprint after the turn
+        origins[i].x = pivot.x - rel[i].dy - nb.w / 2;
+        origins[i].y = pivot.y + rel[i].dx - nb.h / 2;
+    });
+    if (tryGroupPlacement(origins, carried, 0, 0)) {
+        settleStructures();
+        rotationPivot = { x: pivot.x, y: pivot.y, members: group, stamp: groupStamp(group) };
+        return true;
+    }
+    saved.forEach(o => { o.st.x = o.x; o.st.y = o.y; o.st.z = o.z; o.st.rotation = o.rot; });   // blocked: nothing changes
+    return false;
 }
 
 // Anything left without support (its base was removed or moved away) drops to the surface below it
@@ -885,6 +937,93 @@ function pasteClipboard() {
     return false;
 }
 
+// ---- Camera keys: W A S D move the view up, left, down and right while held ----
+// What a held mouse button does at the cursor's current map position. Used by real mouse moves and by the
+// camera keys, so moving the camera with a button held behaves exactly like dragging. Returns false when the
+// drag is not one of these (the caller then pans or ignores it).
+function dragAction(buttons, shift, clientX, clientY, viaCamera) {
+    const leftDrag = buttons === 1 && !shift;
+    if (isMarquee && buttons === 1) {
+        marqueeEndX = mouseCanvasX;
+        marqueeEndY = mouseCanvasY;
+        requestOverlayDraw();   // only the selection box changes
+    } else if (isDraggingGroup && buttons === 1) {
+        // A small movement threshold keeps a plain click from nudging anything; moving the camera is deliberate
+        if (!groupMoved && (viaCamera || Math.hypot(clientX - groupScreenX, clientY - groupScreenY) > 4)) groupMoved = true;
+        if (groupMoved) {
+            let ddx = snapMode ? Math.floor(mouseCanvasX) - Math.floor(groupStartX) : mouseCanvasX - groupStartX;
+            let ddy = snapMode ? Math.floor(mouseCanvasY) - Math.floor(groupStartY) : mouseCanvasY - groupStartY;
+            moveGroupTo(ddx, ddy);
+            requestDraw();
+        }
+    } else if (leftDrag && currentMode === 'paint' && currentTool !== null) {
+        paintTo(mouseCanvasX, mouseCanvasY);
+        requestDraw();
+    } else if (leftDrag && currentMode === 'erase') {
+        eraseAt(mouseCanvasX, mouseCanvasY, true);
+        requestDraw();
+    } else if (buttons === 2 && !shift && currentMode === 'paint' && rightGesture) {
+        if (eraseAt(mouseCanvasX, mouseCanvasY, true)) rightGesture.erased = true;
+        if (viaCamera) rightGesture.cameraMoved = true;
+        requestDraw();
+    } else {
+        return false;
+    }
+    return true;
+}
+
+const CAMERA_SPEED = 700;                 // screen pixels per second, the same at every zoom level
+const cameraKeys = { w: false, a: false, s: false, d: false };
+let cameraFrame = 0, cameraLast = 0;
+
+function stopCamera() {
+    cameraKeys.w = cameraKeys.a = cameraKeys.s = cameraKeys.d = false;
+}
+
+function cameraStep(now) {
+    cameraFrame = 0;
+    const dx = (cameraKeys.a ? 1 : 0) - (cameraKeys.d ? 1 : 0);   // the map moves the other way to the camera
+    const dy = (cameraKeys.w ? 1 : 0) - (cameraKeys.s ? 1 : 0);
+    if (!dx && !dy) return;
+    const dt = Math.min(0.05, Math.max(0, (now - cameraLast) / 1000));   // a long pause must not make a jump
+    cameraLast = now;
+    const len = Math.hypot(dx, dy);                                // the same speed along a diagonal
+    panX += dx / len * CAMERA_SPEED * dt;
+    panY += dy / len * CAMERA_SPEED * dt;
+    // the mouse has not moved on screen, but the map has: keep the cursor's map position (preview, selection box) in step
+    if (isMouseOverCanvas) {
+        mouseCanvasX = (mouseScreenX - panX) / scale / GRID_SIZE;
+        mouseCanvasY = (mouseScreenY - panY) / scale / GRID_SIZE;
+        if (isMouseDown) dragAction(mouseButtons, mouseShift, mouseScreenX, mouseScreenY, true);
+    }
+    draw();
+    cameraFrame = requestAnimationFrame(cameraStep);
+}
+
+window.addEventListener('keydown', (e) => {
+    const tag = e.target && e.target.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || (e.target && e.target.isContentEditable)) return;   // typing, e.g. the FOB name
+    if (e.ctrlKey || e.metaKey || e.altKey) return;                                                 // leave Ctrl+S, Ctrl+D, ... alone
+    const k = e.key.toLowerCase();
+    if (!(k in cameraKeys) || k.length !== 1) return;
+    if (document.getElementById('exportModal').style.display === 'flex') return;                    // the Export / Import window is open
+    e.preventDefault();
+    cameraKeys[k] = true;
+    if (!cameraFrame && typeof requestAnimationFrame === 'function') {
+        cameraLast = performance.now();
+        cameraFrame = requestAnimationFrame(cameraStep);
+    }
+});
+window.addEventListener('keyup', (e) => {
+    const k = e.key.toLowerCase();
+    if (k in cameraKeys && k.length === 1) cameraKeys[k] = false;
+});
+window.addEventListener('blur', stopCamera);                          // the window lost focus: a key-up may never arrive
+document.addEventListener('focusin', (e) => {                         // clicking into the FOB name (or any text field) stops the camera
+    const tag = e.target && e.target.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT') stopCamera();
+});
+
 // Runs before the main key handler below: Ctrl+Z / Ctrl+Y, Ctrl+C / Ctrl+V, and bracket the layout-changing keys
 window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
@@ -913,7 +1052,10 @@ window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
     if (tag === 'TEXTAREA' || tag === 'INPUT') return;   // don't act while typing (e.g. blueprint box)
 
-    if (e.key === 'r' || e.key === 'R') {
+    if ((e.key === 'r' || e.key === 'R') && selectedStructures.length > 1) {
+        rotateSelectionGroup();   // several selected: turn them together around their common centre
+        draw();
+    } else if (e.key === 'r' || e.key === 'R') {
         let step = snapMode ? 90 : 45;
         currentRotation = (currentRotation + step) % 360;
         if (selectedStructures.length) {
@@ -966,6 +1108,7 @@ function setupListeners () {
     });
 
     canvas.addEventListener('mousedown', (e) => {
+        mouseButtons = e.buttons; mouseShift = e.shiftKey;
         beginAction();
         isMouseDown = true;
         lastMouseX = e.clientX;
@@ -1067,6 +1210,10 @@ function setupListeners () {
         
         mouseCanvasX = worldX / GRID_SIZE;
         mouseCanvasY = worldY / GRID_SIZE;
+        mouseScreenX = mouseX;
+        mouseScreenY = mouseY;
+        mouseButtons = e.buttons;
+        mouseShift = e.shiftKey;
 
         // Show a move cursor over anything that can be grabbed
         canvas.style.cursor = (currentMode === 'select' && !e.shiftKey &&
@@ -1079,34 +1226,14 @@ function setupListeners () {
 
         const dx = e.clientX - lastMouseX;
         const dy = e.clientY - lastMouseY;
-        const leftDrag = e.buttons === 1 && !e.shiftKey;
 
-        if (isMarquee && e.buttons === 1) {
-            marqueeEndX = mouseCanvasX;
-            marqueeEndY = mouseCanvasY;
-            requestOverlayDraw();   // only the selection box changes
-        } else if (isDraggingGroup && e.buttons === 1) {
-            // A small movement threshold keeps a plain click from nudging anything
-            if (!groupMoved && Math.hypot(e.clientX - groupScreenX, e.clientY - groupScreenY) > 4) groupMoved = true;
-            if (groupMoved) {
-                let ddx = snapMode ? Math.floor(mouseCanvasX) - Math.floor(groupStartX) : mouseCanvasX - groupStartX;
-                let ddy = snapMode ? Math.floor(mouseCanvasY) - Math.floor(groupStartY) : mouseCanvasY - groupStartY;
-                moveGroupTo(ddx, ddy);
+        if (!dragAction(e.buttons, e.shiftKey, e.clientX, e.clientY, false)) {
+            // right or middle drag, Shift drag, or any drag outside Select and Paint: pan the map
+            if (e.buttons === 2 || e.buttons === 4 || e.shiftKey || currentMode !== 'select') {
+                panX += dx;
+                panY += dy;
                 requestDraw();
             }
-        } else if (leftDrag && currentMode === 'paint' && currentTool !== null) {
-            paintTo(mouseCanvasX, mouseCanvasY);
-            requestDraw();
-        } else if (leftDrag && currentMode === 'erase') {
-            eraseAt(mouseCanvasX, mouseCanvasY, true);
-            requestDraw();
-        } else if (e.buttons === 2 && !e.shiftKey && currentMode === 'paint' && rightGesture) {
-            if (eraseAt(mouseCanvasX, mouseCanvasY, true)) rightGesture.erased = true;
-            requestDraw();
-        } else if (e.buttons === 2 || e.buttons === 4 || e.shiftKey || currentMode !== 'select') {
-            panX += dx;
-            panY += dy;
-            requestDraw();
         }
 
         lastMouseX = e.clientX;
@@ -1180,9 +1307,10 @@ function getClickedStructure(gridX, gridY) {
 }
 
 window.addEventListener('mouseup', (e) => {
+    mouseButtons = e.buttons;
     lastEraseCell = null;
     if (rightGesture && e.button === 2) {
-        const moved = Math.hypot(e.clientX - rightGesture.x, e.clientY - rightGesture.y) > 4;
+        const moved = rightGesture.cameraMoved || Math.hypot(e.clientX - rightGesture.x, e.clientY - rightGesture.y) > 4;
         const erasedSomething = rightGesture.erased;
         rightGesture = null;
         if (!erasedSomething && !moved) setMode('select', document.getElementById('mode-select'));
@@ -1204,7 +1332,8 @@ window.addEventListener('mouseup', (e) => {
         draw();
     }
     if (isMarquee) {
-        const dragged = Math.hypot(e.clientX - marqueeScreenX, e.clientY - marqueeScreenY) > 4;
+        const dragged = Math.hypot(e.clientX - marqueeScreenX, e.clientY - marqueeScreenY) > 4 ||
+            Math.hypot(marqueeEndX - marqueeStartX, marqueeEndY - marqueeStartY) * GRID_SIZE * scale > 4;   // the camera can move the box without the mouse moving
         if (dragged) {
             const x0 = Math.min(marqueeStartX, marqueeEndX), x1 = Math.max(marqueeStartX, marqueeEndX);
             const y0 = Math.min(marqueeStartY, marqueeEndY), y1 = Math.max(marqueeStartY, marqueeEndY);
