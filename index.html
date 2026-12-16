@@ -77,9 +77,10 @@
                         <tr><td><kbd>R</kbd></td><td>Rotate the selection, or the object you are about to place</td></tr>
                         <tr><td><kbd>Del</kbd> or <kbd>Backspace</kbd></td><td>Delete the selection</td></tr>
                         <tr><td><kbd>&larr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&rarr;</kbd></td><td>Move the selection (1 tile with Snap, &frac14; tile without)</td></tr>
+                        <tr><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td><td>Move the camera up, left, down, right (hold to keep moving)</td></tr>
                         <tr><td><kbd>Esc</kbd></td><td>Close menus and this panel</td></tr>
                     </table>
-                    <div class="info-note">On Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>. Shortcuts are off while typing in a text field.</div>
+                    <div class="info-note">On Mac, use <kbd>Cmd</kbd> instead of <kbd>Ctrl</kbd>. Shortcuts, including <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, are off while typing in a text field such as the FOB name.</div>
                 </div>
                 <div class="canvas-controls">
                     <button class="icon-btn info-btn" id="btn-info" onclick="toggleInfoPanel(event)" title="Keyboard shortcuts" aria-haspopup="dialog" aria-expanded="false">i</button>
@@ -114,7 +115,7 @@
             </div>
             <div style="display: flex; gap: 10px;">
                 <button class="btn btn-primary" style="flex:1;" onclick="importBlueprint()">Import Blueprint</button>
-                <button class="btn" style="flex:1;" onclick="closeExportModal()">Close</button>
+                <button class="btn" style="flex:1;" onclick="closeExportModal()">Cancel</button>
             </div>
         </div>
     </div>
