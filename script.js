@@ -142,6 +142,8 @@ let ctx;
 window.onload = () => {
     canvas = document.getElementById('fobCanvas')
     ctx = canvas.getContext('2d');
+    overlayCanvas = document.getElementById('overlayCanvas');
+    octx = overlayCanvas ? overlayCanvas.getContext('2d') : null;
     setupListeners();
     renderUI();
     renderLayerButtons();
@@ -267,6 +269,7 @@ function resizeCanvas() {
     const container = document.getElementById('canvas-container');
     canvas.width = container.clientWidth;
     canvas.height = container.clientHeight;
+    if (overlayCanvas) { overlayCanvas.width = canvas.width; overlayCanvas.height = canvas.height; }
     if (panX === 0 && panY === 0) {
         resetView();
     } else {
@@ -1070,7 +1073,7 @@ function setupListeners () {
             selectedStructures.some(st => pointInStructure(st, mouseCanvasX, mouseCanvasY))) ? 'move' : '';
 
         if (!isMouseDown) {
-            draw();
+            requestOverlayDraw();   // only the placement preview moves
             return;
         }
 
@@ -1081,7 +1084,7 @@ function setupListeners () {
         if (isMarquee && e.buttons === 1) {
             marqueeEndX = mouseCanvasX;
             marqueeEndY = mouseCanvasY;
-            draw();
+            requestOverlayDraw();   // only the selection box changes
         } else if (isDraggingGroup && e.buttons === 1) {
             // A small movement threshold keeps a plain click from nudging anything
             if (!groupMoved && Math.hypot(e.clientX - groupScreenX, e.clientY - groupScreenY) > 4) groupMoved = true;
@@ -1089,21 +1092,21 @@ function setupListeners () {
                 let ddx = snapMode ? Math.floor(mouseCanvasX) - Math.floor(groupStartX) : mouseCanvasX - groupStartX;
                 let ddy = snapMode ? Math.floor(mouseCanvasY) - Math.floor(groupStartY) : mouseCanvasY - groupStartY;
                 moveGroupTo(ddx, ddy);
-                draw();
+                requestDraw();
             }
         } else if (leftDrag && currentMode === 'paint' && currentTool !== null) {
             paintTo(mouseCanvasX, mouseCanvasY);
-            draw();
+            requestDraw();
         } else if (leftDrag && currentMode === 'erase') {
             eraseAt(mouseCanvasX, mouseCanvasY, true);
-            draw();
+            requestDraw();
         } else if (e.buttons === 2 && !e.shiftKey && currentMode === 'paint' && rightGesture) {
             if (eraseAt(mouseCanvasX, mouseCanvasY, true)) rightGesture.erased = true;
-            draw();
+            requestDraw();
         } else if (e.buttons === 2 || e.buttons === 4 || e.shiftKey || currentMode !== 'select') {
             panX += dx;
             panY += dy;
-            draw();
+            requestDraw();
         }
 
         lastMouseX = e.clientX;
@@ -1130,7 +1133,7 @@ function setupListeners () {
         panX = mouseX - (mouseX - panX) * (scale / oldScale);
         panY = mouseY - (mouseY - panY) * (scale / oldScale);
 
-        draw();
+        requestDraw();
     }, { passive: false });
 }
 
@@ -1245,6 +1248,264 @@ function resetView() {
     draw();
 }
 
+// Canvas drawings for the buildings below. Each one draws into a rw x rh pixel footprint (GRID_SIZE px per tile),
+// with the origin at the top-left corner; drawStructure() has already moved and rotated the canvas.
+// Buildings that are not in this table (walls, hescos, door, step, wire, sandbag, .50 cal) are drawn in drawStructure().
+const BUILDING_DRAWINGS = (() => {
+    const T = BUILDING_TYPES, TAU = Math.PI * 2;
+    const P = {};
+
+    const frame = (c, rw, rh, base, edge, bw) => {
+        c.fillStyle = base; c.fillRect(2, 2, rw - 4, rh - 4);
+        c.strokeStyle = edge; c.lineWidth = bw; c.strokeRect(4, 4, rw - 8, rh - 8);
+    };
+    const bolts = (c, rw, rh, m, col) => {   // four bolts, one fill
+        c.fillStyle = col; c.beginPath();
+        c.moveTo(m + 1.8, m); c.arc(m, m, 1.8, 0, TAU);
+        c.moveTo(rw - m + 1.8, m); c.arc(rw - m, m, 1.8, 0, TAU);
+        c.moveTo(m + 1.8, rh - m); c.arc(m, rh - m, 1.8, 0, TAU);
+        c.moveTo(rw - m + 1.8, rh - m); c.arc(rw - m, rh - m, 1.8, 0, TAU);
+        c.fill();
+    };
+    const line = (c, x1, y1, x2, y2) => { c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); };
+
+    // ---- wrench: plain vector shapes, no cached images ----
+    // Drawn in the wrench's own units (origin at its centre, turned 45 degrees): one stroke for the outline, one fill,
+    // one fill for the cut-outs (painted in the colour of the panel behind) and one stroke for the cut-outs' inner edge.
+    function wrench(c, cx, cy, scale, fill, edge, bg) {
+        const u = 1 / scale;                                   // one drawing pixel, in wrench units
+        c.save();
+        c.translate(cx, cy); c.scale(scale, scale); c.rotate(-Math.PI / 4);
+        // outline: the same three shapes, each grown by 1 px (growing every part grows their union exactly), in the edge colour
+        c.beginPath();
+        c.rect(-14, -3.4 - u, 28, 6.8 + 2 * u);   // the handle's ends lie inside the two round ends, so a plain rectangle gives the same shape
+        c.moveTo(-7.5 + u, 0); c.arc(-17, 0, 9.5 + u, 0, TAU);
+        c.moveTo(28 + u, 0); c.arc(17.5, 0, 10.5 + u, 0, TAU);
+        c.fillStyle = edge; c.fill();
+        // the wrench itself
+        c.beginPath();
+        c.rect(-14, -3.4, 28, 6.8);
+        c.moveTo(-7.5, 0); c.arc(-17, 0, 9.5, 0, TAU);
+        c.moveTo(28, 0); c.arc(17.5, 0, 10.5, 0, TAU);
+        c.fillStyle = fill; c.fill();
+        // cut-outs (the ring hole and the open jaw) cleared in the colour of the panel behind
+        c.beginPath();
+        c.moveTo(-12.4, 0); c.arc(-17, 0, 4.6, 0, TAU);
+        c.rect(18, -4.6, 14, 9.2);
+        c.fillStyle = bg; c.fill();
+        // 1 px edge just inside the cut-outs: a ring round the hole and three strips along the jaw, in one fill
+        c.beginPath();
+        c.moveTo(-12.4, 0); c.arc(-17, 0, 4.6, 0, TAU);
+        c.moveTo(-17 + 4.6 - u, 0); c.arc(-17, 0, 4.6 - u, 0, TAU);
+        c.rect(18, -4.6, 10.5, u); c.rect(18, 4.6 - u, 10.5, u); c.rect(18, -4.6 + u, u, 9.2 - 2 * u);   // the end strip sits between the other two so even-odd never cancels a corner
+        c.fillStyle = edge; c.fill('evenodd');
+        c.restore();
+    }
+
+    // FOB 3x3: command post with a flag
+    P[T.FOB_CENTER] = (c, rw, rh) => {
+        frame(c, rw, rh, '#7c2d12', '#f97316', 3);
+        c.fillStyle = '#9a3412'; c.fillRect(10, 10, rw - 20, rh - 20);
+        c.strokeStyle = '#fb923c'; c.lineWidth = 1; c.strokeRect(12, 12, rw - 24, rh - 24);
+        bolts(c, rw, rh, 17, '#fdba74');
+        c.strokeStyle = '#ffedd5'; c.lineWidth = 2; line(c, rw / 2 - 10, 24, rw / 2 - 10, rh - 24);
+        c.fillStyle = '#f97316'; c.strokeStyle = '#431407'; c.lineWidth = 1.5; c.lineJoin = 'round';
+        c.beginPath(); c.moveTo(rw / 2 - 9, 25); c.lineTo(rw / 2 + 18, 34); c.lineTo(rw / 2 - 9, 43); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = '#ffedd5'; c.fillRect(rw / 2 - 18, rh - 28, 16, 4);
+    };
+
+    // Hedgehog 1x1: three crossed steel beams, slate fill with a dark outline around the whole cross.
+    // Each pass is one path of three turned rectangles (same winding, so the crossings fill solid): two fills in total.
+    const BEAM_COS = [1, 0.5, -0.5], BEAM_SIN = [0, 0.8660254037844386, 0.8660254037844386];
+    const beams = (c, grow, col) => {
+        const hw = 12.5 + grow, hh = 2.5 + grow;
+        c.beginPath();
+        for (let i = 0; i < 3; i++) {
+            const co = BEAM_COS[i], si = BEAM_SIN[i];
+            c.moveTo(-hw * co + hh * si, -hw * si - hh * co);
+            c.lineTo(hw * co + hh * si, hw * si - hh * co);
+            c.lineTo(hw * co - hh * si, hw * si + hh * co);
+            c.lineTo(-hw * co - hh * si, -hw * si + hh * co);
+            c.closePath();
+        }
+        c.fillStyle = col; c.fill();
+    };
+    P[T.TANK_TRAP] = (c, rw, rh) => {
+        c.translate(rw / 2, rh / 2);
+        beams(c, 1.2, '#334155');   // dark outline: the same beams, slightly bigger, drawn first
+        beams(c, 0, '#64748b');     // slate fill on top, so crossings stay clean
+    };
+
+    // Gate 4x1: two leaves between two posts
+    P[T.GATE] = (c, rw, rh) => {
+        c.fillStyle = '#1e293b'; c.fillRect(2, 2, rw - 4, rh - 4);
+        c.strokeStyle = '#e2e8f0'; c.lineWidth = 2; c.strokeRect(2, 2, rw - 4, rh - 4);
+        const half = rw / 2, lw = half - 3 - 14;
+        c.strokeStyle = '#38bdf8'; c.lineWidth = 1.5;
+        c.strokeRect(14, 7, lw, rh - 14); c.strokeRect(half + 3, 7, lw, rh - 14);
+        c.strokeStyle = 'rgba(56,189,248,0.45)'; c.lineWidth = 1;   // the four braces in one stroke
+        c.beginPath();
+        c.moveTo(14, 7); c.lineTo(half - 3, rh - 7); c.moveTo(14, rh - 7); c.lineTo(half - 3, 7);
+        c.moveTo(half + 3, 7); c.lineTo(rw - 14, rh - 7); c.moveTo(half + 3, rh - 7); c.lineTo(rw - 14, 7);
+        c.stroke();
+        c.strokeStyle = '#020617'; c.lineWidth = 2; line(c, half, 5, half, rh - 5);
+        const py = (rh - 8) / 2;   // the two posts
+        c.fillStyle = '#38bdf8'; c.fillRect(4, py, 8, 8); c.fillRect(rw - 12, py, 8, 8);
+        c.strokeStyle = '#0c4a6e'; c.lineWidth = 1.5; c.strokeRect(4, py, 8, 8); c.strokeRect(rw - 12, py, 8, 8);
+    };
+
+    // Indirect fire shelter 5x5: the bunker's layout in the shelter's blues (no vents); a blue-edged rectangle on each of the four edges
+    P[T.INDIRECT_SHELTER] = (c, rw, rh) => {
+        c.fillStyle = '#0f172a'; c.fillRect(2, 2, rw - 4, rh - 4);
+        c.strokeStyle = '#0284c7'; c.lineWidth = 3; c.strokeRect(4, 4, rw - 8, rh - 8);
+        c.fillStyle = '#1e3a5f'; c.fillRect(10, 10, rw - 20, rh - 20);
+        // the four blue rectangles, one grid square long, centred on each edge (the 3rd of the 5 squares): one path, one fill, one stroke
+        c.beginPath();
+        c.rect(2 * GRID_SIZE, 2, GRID_SIZE, 8); c.rect(2 * GRID_SIZE, rh - 10, GRID_SIZE, 8);
+        c.rect(2, 2 * GRID_SIZE, 8, GRID_SIZE); c.rect(rw - 10, 2 * GRID_SIZE, 8, GRID_SIZE);
+        c.fillStyle = '#020617'; c.fill();
+        c.strokeStyle = '#38bdf8'; c.lineWidth = 1; c.stroke();
+    };
+
+    // Recon tower 4x4: the bunker's layout in teal (border, inner panel, vents, entrance) plus the app's cross and circle
+    P[T.RECON_TOWER] = (c, rw, rh) => {
+        c.fillStyle = '#042f2e'; c.fillRect(2, 2, rw - 4, rh - 4);
+        c.strokeStyle = '#2dd4bf'; c.lineWidth = 3; c.strokeRect(4, 4, rw - 8, rh - 8);
+        c.fillStyle = '#115e59'; c.fillRect(10, 10, rw - 20, rh - 20);
+        // cross and circle, as in the drawing currently in the app
+        c.beginPath(); c.moveTo(4, 4); c.lineTo(rw - 4, rh - 4); c.moveTo(rw - 4, 4); c.lineTo(4, rh - 4);
+        c.strokeStyle = '#14b8a6'; c.lineWidth = 1.5; c.stroke();
+        c.fillStyle = '#0f766e'; c.beginPath(); c.arc(rw / 2, rh / 2, rw / 5, 0, TAU); c.fill();
+        c.strokeStyle = '#5eead4'; c.stroke();
+        // vents (each one half the length of its side, all three in one fill) and entrance, as on the bunker
+        c.fillStyle = '#021f1e';
+        c.beginPath(); c.rect(rw / 4, 4, rw / 2, 6); c.rect(4, rh / 4, 6, rh / 2); c.rect(rw - 10, rh / 4, 6, rh / 2); c.fill();
+        c.fillStyle = '#090d16'; c.fillRect(GRID_SIZE, rh - 10, GRID_SIZE, 8);   // entrance on the 2nd grid square, same blue as the bunker's
+        c.strokeStyle = '#38bdf8'; c.lineWidth = 1; c.strokeRect(GRID_SIZE, rh - 10, GRID_SIZE, 8);
+    };
+
+    // Bunker 4x4: the three vents are half of their side
+    P[T.BUNKER] = (c, rw, rh) => {
+        c.fillStyle = '#1e293b'; c.fillRect(2, 2, rw - 4, rh - 4);
+        c.strokeStyle = '#64748b'; c.lineWidth = 3; c.strokeRect(4, 4, rw - 8, rh - 8);
+        c.fillStyle = '#334155'; c.fillRect(10, 10, rw - 20, rh - 20);
+        c.fillStyle = '#090d16'; c.fillRect(2 * GRID_SIZE, rh - 10, GRID_SIZE, 8);   // entrance lines up with the 3rd grid square
+        c.strokeStyle = '#38bdf8'; c.lineWidth = 1; c.strokeRect(2 * GRID_SIZE, rh - 10, GRID_SIZE, 8);
+        c.fillStyle = '#0f172a';
+        c.beginPath(); c.rect(rw / 4, 4, rw / 2, 6); c.rect(4, rh / 4, 6, rh / 2); c.rect(rw - 10, rh / 4, 6, rh / 2); c.fill();   // the three vents
+    };
+
+    // Mortar 3x3: pivot circle inside a ring of sandbags (drawn like the sandbag: yellow band, darker yellow edge)
+    // The ring is one circle path stroked twice (dark edge across the whole band, then the lighter band on top); the grey pad is one fill.
+    const ring = (c, cx, cy) => {
+        const outer = 31, band = 10 * 2 / 3, mid = outer - band / 2;                 // band is two thirds of the sandbag's width (about 6.7 px)
+        c.fillStyle = '#334155'; c.beginPath(); c.arc(cx, cy, outer - band, 0, TAU); c.fill();   // pad inside the ring
+        c.beginPath(); c.arc(cx, cy, mid, 0, TAU);
+        c.strokeStyle = '#ca9a04'; c.lineWidth = band; c.stroke();
+        c.strokeStyle = '#facc15'; c.lineWidth = band - 3; c.stroke();               // leaves a 1.5 px dark edge each side
+    };
+    P[T.MORTAR] = (c, rw, rh) => {
+        frame(c, rw, rh, '#1e293b', '#f59e0b', 2);
+        const cx = rw / 2, cy = rh / 2;
+        ring(c, cx, cy);
+        c.fillStyle = '#64748b'; c.strokeStyle = '#cbd5e1'; c.lineWidth = 1.5; c.beginPath(); c.arc(cx, cy, 6, 0, TAU); c.fill(); c.stroke();
+    };
+
+    // Oil drill 3x4: derrick over a pipe, barrels, hazard stripes
+    P[T.DRILL] = (c, rw, rh) => {
+        frame(c, rw, rh, '#18181b', '#f97316', 2);
+        c.fillStyle = '#27272a'; c.fillRect(8, 8, rw - 16, rh - 16);
+        const dx = rw / 2, dy = 46;
+        c.fillStyle = '#18181b'; c.fillRect(dx - 22, dy - 22, 44, 44);
+        c.strokeStyle = '#fb923c'; c.lineWidth = 2; c.strokeRect(dx - 22, dy - 22, 44, 44);
+        c.strokeStyle = '#c2410c'; c.lineWidth = 1;   // both diagonals in one stroke
+        c.beginPath(); c.moveTo(dx - 22, dy - 22); c.lineTo(dx + 22, dy + 22); c.moveTo(dx + 22, dy - 22); c.lineTo(dx - 22, dy + 22); c.stroke();
+        c.fillStyle = '#c2410c'; c.beginPath(); c.arc(dx, dy, 10, 0, TAU); c.fill();
+        c.strokeStyle = '#fdba74'; c.lineWidth = 2; c.stroke();
+        c.fillStyle = '#18181b'; c.beginPath(); c.arc(dx, dy, 3.5, 0, TAU); c.fill();
+        c.fillStyle = '#fed7aa'; c.font = 'bold 10px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText('DRILL', rw / 2, rh - 38);   // part of the drawing, so it turns with the drill
+        c.save(); c.beginPath(); c.rect(8, rh - 22, rw - 16, 14); c.clip();
+        c.fillStyle = '#f97316'; c.fillRect(8, rh - 22, rw - 16, 14);
+        c.fillStyle = '#18181b';
+        c.beginPath();   // all hazard stripes in one fill
+        for (let x = 0; x < rw + 14; x += 12) { c.moveTo(x, rh - 8); c.lineTo(x + 6, rh - 8); c.lineTo(x + 6 + 14, rh - 22); c.lineTo(x + 14, rh - 22); c.closePath(); }
+        c.fill();
+        c.restore();
+        c.strokeStyle = '#f97316'; c.lineWidth = 1; c.strokeRect(8, rh - 22, rw - 16, 14);
+    };
+
+    // Refuel station 2x2: tank, pump and hose
+    P[T.REFUEL_STATION] = (c, rw, rh) => {
+        frame(c, rw, rh, '#0c4a6e', '#38bdf8', 2);
+        c.fillStyle = '#0369a1'; c.beginPath(); c.roundRect(8, 8, rw - 16, 24, 9); c.fill();
+        c.strokeStyle = '#7dd3fc'; c.lineWidth = 1.5; c.stroke();
+        c.strokeStyle = 'rgba(125,211,252,0.5)'; c.lineWidth = 1;   // both tank ribs in one stroke
+        c.beginPath(); c.moveTo(21, 9); c.lineTo(21, 31); c.moveTo(rw - 21, 9); c.lineTo(rw - 21, 31); c.stroke();
+        const x = rw / 2, y = 20;
+        c.fillStyle = '#e0f2fe';   // the drop: triangle and circle in one fill (same winding, so they merge)
+        c.beginPath(); c.moveTo(x, y - 7); c.lineTo(x + 4.2, y - 0.5); c.lineTo(x - 4.2, y - 0.5); c.closePath();
+        c.moveTo(x + 4.4, y + 1.5); c.arc(x, y + 1.5, 4.4, 0, TAU); c.fill();
+        c.fillStyle = '#082f49'; c.fillRect(rw - 22, 36, 14, 16);
+        c.strokeStyle = '#38bdf8'; c.lineWidth = 1.5; c.strokeRect(rw - 22, 36, 14, 16);
+        c.fillStyle = '#7dd3fc'; c.fillRect(rw - 19, 39, 8, 5);
+        c.strokeStyle = '#e0f2fe'; c.lineWidth = 2; c.beginPath(); c.moveTo(rw - 22, 46); c.quadraticCurveTo(rw - 32, 58, 16, 50); c.stroke();
+        c.fillStyle = '#e0f2fe'; c.fillRect(10, 47, 6, 5);
+    };
+
+    // Repair station 2x2: red panel with a wrench
+    P[T.REPAIR_STATION] = (c, rw, rh) => {
+        frame(c, rw, rh, '#7f1d1d', '#f87171', 2);
+        c.fillStyle = '#b91c1c'; c.fillRect(8, 8, rw - 16, rh - 16);
+        c.strokeStyle = '#fca5a5'; c.lineWidth = 1; c.strokeRect(8, 8, rw - 16, rh - 16);
+        wrench(c, rw / 2, rh / 2, 0.62, '#e2e8f0', '#450a0a', '#b91c1c');
+    };
+
+    // Talon 2x2: the two bars in one fill
+    P[T.TALON] = (c, rw, rh) => {
+        c.fillStyle = '#7f1d1d'; c.fillRect(2, 2, rw - 4, rh - 4);
+        c.strokeStyle = '#f87171'; c.lineWidth = 2; c.strokeRect(4, 4, rw - 8, rh - 8);
+        c.fillStyle = '#ef4444'; c.beginPath(); c.rect(8, 8, 10, rh - 16); c.rect(rw - 18, 8, 10, rh - 16); c.fill();
+    };
+
+    // Vanguard CIWS 4x4: turret ring with a barrel, a wide mount with a smaller rectangle below it, and a radome
+    P[T.CIWS] = (c, rw, rh) => {
+        frame(c, rw, rh, '#0b2a33', '#22d3ee', 2);
+        const cx = rw / 2, cy = rh / 2;
+        c.fillStyle = '#155e75'; c.beginPath(); c.arc(cx, cy, 40, 0, TAU); c.fill();
+        c.strokeStyle = '#67e8f9'; c.lineWidth = 2; c.stroke();
+        c.fillStyle = '#cffafe'; c.fillRect(cx - 2.5, cy - 40, 5, 28);   // the barrel: its tip ends at the edge of the ring
+        c.fillStyle = '#164e63'; c.fillRect(cx - 23, cy - 14, 46, 28); c.fillRect(cx - 15, cy + 14, 30, 12);   // mount and the smaller rectangle below it
+        c.strokeStyle = '#67e8f9'; c.lineWidth = 2; c.strokeRect(cx - 23, cy - 14, 46, 28); c.strokeRect(cx - 15, cy + 14, 30, 12);
+        c.fillStyle = '#cffafe'; c.beginPath(); c.arc(cx, cy, 13, 0, TAU); c.fill();   // radome, centred on the mount
+        c.strokeStyle = '#0e7490'; c.lineWidth = 2; c.stroke();
+    };
+
+    // Stingray 3x3: the approved mortar design, recoloured (grey parts tan, frame red)
+    P[T.STINGRAY] = (c, rw, rh) => {
+        c.fillStyle = '#1e293b'; c.fillRect(2, 2, rw - 4, rh - 4);
+        c.strokeStyle = '#ef4444'; c.lineWidth = 2; c.strokeRect(4, 4, rw - 8, rh - 8);   // red frame (yellow on the mortar)
+        const cx = rw / 2, cy = rh / 2;
+        ring(c, cx, cy);                                                              // same ring as the mortar
+        c.fillStyle = '#c2a278'; c.strokeStyle = '#ef4444'; c.lineWidth = 1.5; c.beginPath(); c.arc(cx, cy, 6, 0, TAU); c.fill(); c.stroke();   // tan pivot, red outline
+    };
+
+    return P;
+})();
+
+// Upright text drawn on top of a building (it never turns with the building). dy moves it from the centre of the footprint.
+const BUILDING_LABELS = {
+    [BUILDING_TYPES.HESCO_TALL]:       { text: 'TALL',     color: '#fef08a', font: 'bold 10px sans-serif' },
+    [BUILDING_TYPES.WOODEN_STEP]:      { text: 'STEP',     color: '#fef3c7', font: 'bold 8px sans-serif' },
+    [BUILDING_TYPES.INDIRECT_SHELTER]: { text: 'SHELTER',  color: '#38bdf8', font: 'bold 10px sans-serif' },
+    [BUILDING_TYPES.BUNKER]:           { text: 'BUNKER',   color: '#f1f5f9', font: 'bold 10px sans-serif' },
+    [BUILDING_TYPES.RECON_TOWER]:      { text: 'RECON',    color: '#ccfbf1', font: 'bold 10px sans-serif' },
+    [BUILDING_TYPES.MORTAR]:           { text: 'MORTAR',   color: '#fef3c7', font: 'bold 7px sans-serif', dy: 13 },   // under the pivot circle
+    [BUILDING_TYPES.STINGRAY]:         { text: 'STINGRAY', color: '#ead9b8', font: 'bold 7px sans-serif', dy: 13 },
+    [BUILDING_TYPES.TALON]:            { text: 'TALON',    color: '#fecaca', font: 'bold 10px sans-serif' },
+    [BUILDING_TYPES.CIWS]:             { text: 'CIWS',     color: '#cffafe', font: 'bold 10px sans-serif', dy: 49 }    // under the turret ring
+};
+
 function drawStructure(s, alpha = 1.0) {
     ctx.save();
     
@@ -1273,15 +1534,10 @@ function drawStructure(s, alpha = 1.0) {
 
     ctx.translate(-rw / 2, -rh / 2);
 
-    switch (s.type) {
-        case BUILDING_TYPES.FOB_CENTER:
-            ctx.fillStyle = '#9a3412';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#f97316';
-            ctx.lineWidth = 3;
-            ctx.strokeRect(4, 4, rw - 8, rh - 8);
-            break;
-
+    const custom = BUILDING_DRAWINGS[s.type];
+    if (custom) {
+        custom(ctx, rw, rh);   // anything it changes (transform, font, line style) is undone by the restore after the drawing
+    } else switch (s.type) {
         case BUILDING_TYPES.BREMER:
             ctx.fillStyle = '#334155';
             ctx.fillRect(1, 1, rw - 2, rh - 2);
@@ -1303,8 +1559,8 @@ function drawStructure(s, alpha = 1.0) {
             ctx.fillRect(3, 3, rw - 6, rh - 6);
             ctx.strokeStyle = '#713f12';
             ctx.lineWidth = 1;
-            ctx.strokeRect(3, 3, rw - 6, rh - 6);
-            ctx.beginPath();
+            ctx.beginPath();   // outline and cross in one stroke
+            ctx.rect(3, 3, rw - 6, rh - 6);
             ctx.moveTo(3, 3); ctx.lineTo(rw - 3, rh - 3);
             ctx.moveTo(rw - 3, 3); ctx.lineTo(3, rh - 3);
             ctx.stroke();
@@ -1322,36 +1578,16 @@ function drawStructure(s, alpha = 1.0) {
 
         case BUILDING_TYPES.HESCO_WALL: {
             // four Hesco (Large) blocks in a row
+            // the style is set once for all four blocks; plain fillRect/strokeRect are faster than path fills for rectangles
             const cw = rw / 4;
-            for (let i = 0; i < 4; i++) {
-                const bx = i * cw;
-                ctx.fillStyle = '#854d0e';
-                ctx.fillRect(bx + 1, 1, cw - 2, rh - 2);
-                ctx.fillStyle = '#a16207';
-                ctx.fillRect(bx + 2, 2, cw - 4, rh - 4);
-                ctx.strokeStyle = '#ca8a04';
-                ctx.lineWidth = 2;
-                ctx.strokeRect(bx + 2, 2, cw - 4, rh - 4);
-            }
+            ctx.fillStyle = '#854d0e';
+            for (let i = 0; i < 4; i++) ctx.fillRect(i * cw + 1, 1, cw - 2, rh - 2);
+            ctx.fillStyle = '#a16207';
+            for (let i = 0; i < 4; i++) ctx.fillRect(i * cw + 2, 2, cw - 4, rh - 4);
+            ctx.strokeStyle = '#ca8a04'; ctx.lineWidth = 2;
+            for (let i = 0; i < 4; i++) ctx.strokeRect(i * cw + 2, 2, cw - 4, rh - 4);
             break;
         }
-
-        case BUILDING_TYPES.TANK_TRAP:
-            // Turn the cross 45 degrees about the middle of its tile (not the tile's corner),
-            // so the drawing stays centred on its hit box.
-            ctx.save();
-            ctx.translate(rw / 2, rh / 2);
-            ctx.rotate((45 * Math.PI) / 180);
-            ctx.translate(-rw / 2, -rh / 2);
-            ctx.fillStyle = '#742406';
-            ctx.fillRect(rw/2 - 2, 2, 4, rh - 4);
-            ctx.fillRect(2, rh/2 - 2, rw - 4, 4);
-            ctx.fillStyle = '#F35920';
-            ctx.beginPath();
-            ctx.arc(rw/2, rh/2, 4, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-            break;
 
         case BUILDING_TYPES.BARBED_WIRE:
             ctx.fillStyle = '#64748b';
@@ -1413,165 +1649,6 @@ function drawStructure(s, alpha = 1.0) {
             ctx.fillRect(6, rh/2 - 3, rw - 12, 6);
             break;
 
-        case BUILDING_TYPES.INDIRECT_SHELTER:
-            ctx.fillStyle = '#0f172a';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#0284c7';
-            ctx.lineWidth = 3;
-            ctx.strokeRect(5, 5, rw - 10, rh - 10);
-            ctx.fillStyle = '#1e293b';
-            ctx.fillRect(10, 10, rw - 20, rh - 20);
-            ctx.strokeStyle = '#38bdf8';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(12, 12, rw - 24, rh - 24);
-
-            ctx.fillStyle = '#020617';
-            let cellW = rw / 5;
-            let cellH = rh / 5;
-            ctx.fillRect(2 * cellW, 0, cellW, cellH);
-            ctx.fillRect(2 * cellW, 4 * cellH, cellW, cellH);
-            ctx.fillRect(0, 2 * cellH, cellW, cellH);
-            ctx.fillRect(4 * cellW, 2 * cellH, cellW, cellH);
-            break;
-
-        case BUILDING_TYPES.BUNKER:
-            ctx.fillStyle = '#1e293b';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#64748b';
-            ctx.lineWidth = 3;
-            ctx.strokeRect(4, 4, rw - 8, rh - 8);
-            ctx.fillStyle = '#334155';
-            ctx.fillRect(10, 10, rw - 20, rh - 20);
-            
-            ctx.fillStyle = '#090d16';
-            ctx.fillRect(rw / 2 - GRID_SIZE / 2, rh - 10, GRID_SIZE, 8);
-            ctx.strokeStyle = '#38bdf8';
-            ctx.lineWidth = 1;
-            ctx.strokeRect(rw / 2 - GRID_SIZE / 2, rh - 10, GRID_SIZE, 8);
-
-            ctx.fillStyle = '#0f172a';
-            ctx.fillRect(rw/2 - 6, 4, 12, 6);
-            ctx.fillRect(4, rh/2 - 6, 6, 12);
-            ctx.fillRect(rw - 10, rh/2 - 6, 6, 12);
-            break;
-
-        case BUILDING_TYPES.RECON_TOWER:
-            ctx.fillStyle = '#042f2e';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#2dd4bf';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(4, 4, rw - 8, rh - 8);
-            
-            ctx.beginPath();
-            ctx.moveTo(4, 4); ctx.lineTo(rw - 4, rh - 4);
-            ctx.moveTo(rw - 4, 4); ctx.lineTo(4, rh - 4);
-            ctx.strokeStyle = '#14b8a6';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-
-            let unit = rw / 4;
-            ctx.fillStyle = '#022f2e';
-            ctx.fillRect(0, unit, unit, unit);
-            ctx.strokeStyle = '#22d3ee';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(0, unit, unit, unit);
-            for (let ly = unit + 4; ly < unit * 2 - 4; ly += 5) {
-                ctx.beginPath(); ctx.moveTo(4, ly); ctx.lineTo(unit - 4, ly); ctx.stroke();
-            }
-
-            ctx.fillStyle = '#0f766e';
-            ctx.beginPath();
-            ctx.arc(rw/2, rh/2, rw/5, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#5eead4';
-            ctx.stroke();
-            break;
-
-        case BUILDING_TYPES.MORTAR:
-            ctx.fillStyle = '#1e293b';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#f59e0b';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(4, 4, rw - 8, rh - 8);
-            ctx.fillStyle = '#334155';
-            ctx.beginPath();
-            ctx.arc(rw/2, rh/2, rw/3.5, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#d97706';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.fillStyle = '#b45309';
-            ctx.beginPath();
-            ctx.arc(rw/2, rh/2, 6, 0, Math.PI * 2);
-            ctx.fill();
-            break;
-
-        case BUILDING_TYPES.DRILL:
-            ctx.fillStyle = '#18181b';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#f97316';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(4, 4, rw - 8, rh - 8);
-            ctx.fillStyle = '#27272a';
-            ctx.fillRect(8, 8, rw - 16, rh - 16);
-            ctx.fillStyle = '#c2410c';
-            ctx.beginPath();
-            ctx.arc(rw/2, rh/2, 10, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#ea580c';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            break;
-
-        case BUILDING_TYPES.STINGRAY:   // lavender version of the mortar
-            ctx.fillStyle = '#b8a6e6';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#7c5cc4';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(4, 4, rw - 8, rh - 8);
-            ctx.fillStyle = '#9d88dc';
-            ctx.beginPath();
-            ctx.arc(rw / 2, rh / 2, rw / 3.5, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#6a4bb5';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.fillStyle = '#5b3fa8';
-            ctx.beginPath();
-            ctx.arc(rw / 2, rh / 2, 6, 0, Math.PI * 2);
-            ctx.fill();
-            break;
-
-        case BUILDING_TYPES.REFUEL_STATION:
-        case BUILDING_TYPES.REPAIR_STATION: {
-            const repair = s.type === BUILDING_TYPES.REPAIR_STATION;   // same look as the refuel station, in red
-            ctx.fillStyle = repair ? '#b91c1c' : '#0369a1';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = repair ? '#f87171' : '#38bdf8';
-            ctx.lineWidth = 1;
-            for(let i = 6; i < rw; i += 8) {
-                ctx.beginPath(); ctx.moveTo(i, 2); ctx.lineTo(i, rh - 2); ctx.stroke();
-            }
-            break;
-        }
-
-        case BUILDING_TYPES.GATE: {
-            // white gate, blue stripe down the middle, small square post (1/4 of a grid square) at each end
-            ctx.fillStyle = '#e2e8f0';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            const post = GRID_SIZE / 4;
-            ctx.strokeStyle = '#38bdf8';
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            ctx.moveTo(2 + post, rh / 2);
-            ctx.lineTo(rw - 2 - post, rh / 2);
-            ctx.stroke();
-            ctx.fillStyle = '#38bdf8';
-            ctx.fillRect(2, (rh - post) / 2, post, post);
-            ctx.fillRect(rw - 2 - post, (rh - post) / 2, post, post);
-            break;
-        }
-
         case BUILDING_TYPES.MG_M2:   // red triangle pointing up
             ctx.fillStyle = '#dc2626';
             ctx.beginPath();
@@ -1586,29 +1663,6 @@ function drawStructure(s, alpha = 1.0) {
             ctx.stroke();
             break;
 
-        case BUILDING_TYPES.TALON:
-            ctx.fillStyle = '#7f1d1d';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#f87171';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(4, 4, rw - 8, rh - 8);
-            ctx.fillStyle = '#ef4444';
-            ctx.fillRect(8, 8, 10, rh - 16);
-            ctx.fillRect(rw - 18, 8, 10, rh - 16);
-            break;
-
-        case BUILDING_TYPES.CIWS:
-            ctx.fillStyle = '#1D7D93';
-            ctx.fillRect(2, 2, rw - 4, rh - 4);
-            ctx.strokeStyle = '#4ade80';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(4, 4, rw - 8, rh - 8);
-            ctx.fillStyle = '#19798F';
-            ctx.beginPath();
-            ctx.arc(rw/2, rh/2, 12, 0, Math.PI * 2);
-            ctx.fill();
-            break;
-
         default:
             ctx.fillStyle = '#ff21e1';
             ctx.fillRect(2, 2, rw - 4, rh - 4);
@@ -1619,65 +1673,24 @@ function drawStructure(s, alpha = 1.0) {
     }
     ctx.restore();
 
-    // Draw upright text labels
-    ctx.save();
-    let actualCenterX = footCX;
-    let actualCenterY = footCY;
-    ctx.translate(actualCenterX, actualCenterY);   // the world frame is already unrotated here, so text stays upright
-
-    ctx.font = 'bold 10px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-
-    if (s.type === BUILDING_TYPES.FOB_CENTER) {
-        ctx.fillStyle = '#ffedd5';
-        ctx.fillText('FOB', 0, 0);
-    } else if (s.type === BUILDING_TYPES.HESCO_TALL) {
-        ctx.fillStyle = '#fef08a';
-        ctx.fillText('TALL', 0, 0);
-    } else if (s.type === BUILDING_TYPES.WOODEN_STEP) {
-        ctx.fillStyle = '#fef3c7';
-        ctx.font = 'bold 8px sans-serif';
-        ctx.fillText('STEP', 0, 0);
-    } else if (s.type === BUILDING_TYPES.INDIRECT_SHELTER) {
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillText('SHELTER', 0, 0);
-    } else if (s.type === BUILDING_TYPES.BUNKER) {
-        ctx.fillStyle = '#f1f5f9';
-        ctx.fillText('BUNKER', 0, 0);
-    } else if (s.type === BUILDING_TYPES.RECON_TOWER) {
-        ctx.fillStyle = '#ccfbf1';
-        ctx.fillText('RECON', 0, 0);
-    } else if (s.type === BUILDING_TYPES.MORTAR) {
-        ctx.fillStyle = '#fef3c7';
-        ctx.fillText('MORTAR', 0, 0);
-    } else if (s.type === BUILDING_TYPES.STINGRAY) {
-        ctx.fillStyle = '#1e1b3a';
-        ctx.fillText('STINGRAY', 0, 0);
+    // Upright text labels. They need no save, translate or restore of their own: the unrotated frame is back here,
+    // and the final restore of this function resets font and colours. Buildings without a label skip all of it.
+    const lab = BUILDING_LABELS[s.type];
+    if (lab) {
+        ctx.font = lab.font;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = lab.color;
+        ctx.fillText(lab.text, footCX, footCY + (lab.dy || 0));
     } else if (s.type === BUILDING_TYPES.MG_M2) {
-        ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 8px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#ffffff';
         // sits in the wider base part of the triangle, wherever the triangle points
         const ang = rot * Math.PI / 180;
-        ctx.fillText('.50', -4 * Math.sin(ang), 4 * Math.cos(ang));
-    } else if (s.type === BUILDING_TYPES.REFUEL_STATION) {
-        ctx.fillStyle = '#e0f2fe';
-        ctx.fillText('REFUEL', 0, 0);
-    } else if (s.type === BUILDING_TYPES.REPAIR_STATION) {
-        ctx.fillStyle = '#fee2e2';
-        ctx.fillText('REPAIR', 0, 0);
-    } else if (s.type === BUILDING_TYPES.DRILL) {
-        ctx.fillStyle = '#fed7aa';
-        ctx.fillText('OIL DRILL', 0, 0);
-    } else if (s.type === BUILDING_TYPES.TALON) {
-        ctx.fillStyle = '#fecaca';
-        ctx.fillText('9K-SAM', 0, 0);
-    } else if (s.type === BUILDING_TYPES.CIWS) {
-        ctx.fillStyle = '#dcfce7';
-        ctx.fillText('CIWS', 0, 0);
+        ctx.fillText('.50', footCX - 4 * Math.sin(ang), footCY + 4 * Math.cos(ang));
     }
-
-    ctx.restore();   // end of the upright-label state; back to plain map coordinates
 
     // Raised structures get a pale outline and a small height tag ("+z", or "Htop" in Total Height mode)
     const lift = s.z || 0;
@@ -1699,6 +1712,92 @@ function drawStructure(s, alpha = 1.0) {
     ctx.restore();
 }
 
+// ---- overlay layer: placement preview, selection outlines and the selection box ----
+// These change on every mouse move, while the buildings underneath do not. They live on a second transparent canvas on
+// top, so a mouse move repaints only this small layer and the buildings are left alone.
+let overlayCanvas = null, octx = null;
+function drawOverlay() {
+    const target = octx || ctx;                      // without an overlay canvas, draw on top of the main one as before
+    if (!target) return;
+    if (octx) octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+    const mainCtx = ctx;
+    ctx = target;                                    // drawStructure and the helpers below draw on the global ctx
+    try {
+        ctx.save();
+        ctx.translate(panX, panY);
+        ctx.scale(scale, scale);
+
+        // outline of every selected structure that is on screen and not hidden by a layer
+        if (selectedStructures.length) {
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 2.5;
+            for (const s of selectedStructures) {
+                if (!(isVisible(s) || isGhost(s))) continue;
+                const b = getStructureBounds(s);
+                ctx.strokeRect(b.x * GRID_SIZE - 1, b.y * GRID_SIZE - 1, b.w * GRID_SIZE + 2, b.h * GRID_SIZE + 2);
+            }
+        }
+
+        // Preview placement only when actively in build mode with a valid tool selected
+        if (isMouseOverCanvas && (currentMode === 'build' || currentMode === 'paint') && currentTool !== null) {
+            let def = BUILDABLES[currentTool];
+            if (def) {
+                let px = snapMode ? Math.floor(mouseCanvasX) : mouseCanvasX;
+                let py = snapMode ? Math.floor(mouseCanvasY) : mouseCanvasY;
+                let tempObj = { type: currentTool, rotation: currentRotation, x: px, y: py };
+                let b = getStructureBounds(tempObj);
+                if (b.x >= 0 && b.x + b.w <= COLS && b.y >= 0 && b.y + b.h <= ROWS) {
+                    const sup = placementSupport(b.x, b.y, b.w, b.h, currentTool);
+                    tempObj.z = sup.ok ? sup.z : 0;
+                    drawStructure(tempObj, 0.5);
+                    if (!sup.ok || !isZVisible(sup.z)) {
+                        // red outline: it cannot be placed here
+                        ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
+                        ctx.lineWidth = 2;
+                        ctx.strokeRect(b.x * GRID_SIZE, b.y * GRID_SIZE, b.w * GRID_SIZE, b.h * GRID_SIZE);
+                    }
+                }
+            }
+        }
+
+        if (isMarquee) {
+            const mx = Math.min(marqueeStartX, marqueeEndX) * GRID_SIZE;
+            const my = Math.min(marqueeStartY, marqueeEndY) * GRID_SIZE;
+            const mw = Math.abs(marqueeEndX - marqueeStartX) * GRID_SIZE;
+            const mh = Math.abs(marqueeEndY - marqueeStartY) * GRID_SIZE;
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.15)';
+            ctx.fillRect(mx, my, mw, mh);
+            ctx.strokeStyle = '#38bdf8';
+            ctx.lineWidth = 1.5 / scale;
+            ctx.setLineDash([6 / scale, 4 / scale]);
+            ctx.strokeRect(mx, my, mw, mh);
+            ctx.setLineDash([]);
+        }
+
+        ctx.restore();
+    } finally {
+        ctx = mainCtx;
+    }
+}
+
+// Repaints only the overlay (once per screen frame). Falls back to a full repaint when there is no overlay canvas.
+let overlayQueued = false;
+function requestOverlayDraw() {
+    if (!octx || typeof requestAnimationFrame !== 'function') { requestDraw(); return; }
+    if (overlayQueued || drawQueued) return;         // a full repaint already includes the overlay
+    overlayQueued = true;
+    requestAnimationFrame(() => { overlayQueued = false; drawOverlay(); });
+}
+
+// Mouse and wheel events can arrive many times per screen frame; this repaints once per frame instead of once per event.
+let drawQueued = false;
+function requestDraw() {
+    if (typeof requestAnimationFrame !== 'function') { draw(); return; }
+    if (drawQueued) return;
+    drawQueued = true;
+    requestAnimationFrame(() => { drawQueued = false; draw(); });
+}
+
 function draw() {
     if (!ctx) return;
     const layersUsed = layersInUse();
@@ -1714,38 +1813,27 @@ function draw() {
     ctx.fillStyle = '#161922';
     ctx.fillRect(0, 0, COLS * GRID_SIZE, ROWS * GRID_SIZE);
 
+    // Visible part of the grid in world units; lines and structures outside it are not drawn
+    const viewX0 = -panX / scale, viewX1 = (canvas.width - panX) / scale;
+    const viewY0 = -panY / scale, viewY1 = (canvas.height - panY) / scale;
+    const gx0 = Math.max(0, Math.floor(viewX0 / GRID_SIZE)), gx1 = Math.min(COLS, Math.ceil(viewX1 / GRID_SIZE));
+    const gy0 = Math.max(0, Math.floor(viewY0 / GRID_SIZE)), gy1 = Math.min(ROWS, Math.ceil(viewY1 / GRID_SIZE));
+    const gridPath = (step) => {   // all lines of one style as a single path: one stroke call instead of hundreds
+        ctx.beginPath();
+        for (let x = Math.ceil(gx0 / step) * step; x <= gx1; x += step) { ctx.moveTo(x * GRID_SIZE, gy0 * GRID_SIZE); ctx.lineTo(x * GRID_SIZE, gy1 * GRID_SIZE); }
+        for (let y = Math.ceil(gy0 / step) * step; y <= gy1; y += step) { ctx.moveTo(gx0 * GRID_SIZE, y * GRID_SIZE); ctx.lineTo(gx1 * GRID_SIZE, y * GRID_SIZE); }
+        ctx.stroke();
+    };
+
     // Grid lines
     ctx.strokeStyle = '#282f3f';
     ctx.lineWidth = 1;
-    for (let x = 0; x <= COLS; x++) {
-        ctx.beginPath();
-        ctx.moveTo(x * GRID_SIZE, 0);
-        ctx.lineTo(x * GRID_SIZE, ROWS * GRID_SIZE);
-        ctx.stroke();
-    }
-    
-    for (let y = 0; y <= ROWS; y++) {
-        ctx.beginPath();
-        ctx.moveTo(0, y * GRID_SIZE);
-        ctx.lineTo(COLS * GRID_SIZE, y * GRID_SIZE);
-        ctx.stroke();
-    }
+    gridPath(1);
 
     // Major markers every 5 cells
     ctx.strokeStyle = '#3b475c';
     ctx.lineWidth = 1.5;
-    for (let x = 0; x <= COLS; x += 5) {
-        ctx.beginPath();
-        ctx.moveTo(x * GRID_SIZE, 0);
-        ctx.lineTo(x * GRID_SIZE, ROWS * GRID_SIZE);
-        ctx.stroke();
-    }
-    for (let y = 0; y <= ROWS; y += 5) {
-        ctx.beginPath();
-        ctx.moveTo(0, y * GRID_SIZE);
-        ctx.lineTo(COLS * GRID_SIZE, y * GRID_SIZE);
-        ctx.stroke();
-    }
+    gridPath(5);
 
     // Outer boundary
     ctx.strokeStyle = '#64748b';
@@ -1766,64 +1854,25 @@ function draw() {
         ctx.restore();
     });
 
-    const selectedSet = new Set(selectedStructures);
     // lowest layer first, then doors over walls over the rest; hidden layers are skipped
     let sortedStructures = structures.filter(s => isVisible(s) || isGhost(s))
         .sort((a, b) => ((a.z || 0) - (b.z || 0)) || (getLayerPriority(a.type) - getLayerPriority(b.type)));
 
+    const cullX0 = viewX0 / GRID_SIZE - 2, cullX1 = viewX1 / GRID_SIZE + 2, cullY0 = viewY0 / GRID_SIZE - 2, cullY1 = viewY1 / GRID_SIZE + 2;
     sortedStructures.forEach(s => {
+        const cb = getStructureBounds(s);   // skip structures that are completely off screen
+        if (cb.x + cb.w < cullX0 || cb.x > cullX1 || cb.y + cb.h < cullY0 || cb.y > cullY1) return;
         drawStructure(s, isGhost(s) ? GHOST_ALPHA : 1.0);
-
-        if (selectedSet.has(s)) {
-            let b = getStructureBounds(s);
-            ctx.strokeStyle = '#38bdf8';
-            ctx.lineWidth = 2.5;
-            ctx.strokeRect(b.x * GRID_SIZE - 1, b.y * GRID_SIZE - 1, b.w * GRID_SIZE + 2, b.h * GRID_SIZE + 2);
-        }
     });
-
-    // Preview placement only when actively in build mode with a valid tool selected
-    if (isMouseOverCanvas && (currentMode === 'build' || currentMode === 'paint') && currentTool !== null) {
-        let def = BUILDABLES[currentTool];
-        if (def) {
-            let px = snapMode ? Math.floor(mouseCanvasX) : mouseCanvasX;
-            let py = snapMode ? Math.floor(mouseCanvasY) : mouseCanvasY;
-            let tempObj = { type: currentTool, rotation: currentRotation, x: px, y: py };
-            let b = getStructureBounds(tempObj);
-            if (b.x >= 0 && b.x + b.w <= COLS && b.y >= 0 && b.y + b.h <= ROWS) {
-                const sup = placementSupport(b.x, b.y, b.w, b.h, currentTool);
-                tempObj.z = sup.ok ? sup.z : 0;
-                drawStructure(tempObj, 0.5);
-                if (!sup.ok || !isZVisible(sup.z)) {
-                    // red outline: it cannot be placed here
-                    ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
-                    ctx.lineWidth = 2;
-                    ctx.strokeRect(b.x * GRID_SIZE, b.y * GRID_SIZE, b.w * GRID_SIZE, b.h * GRID_SIZE);
-                }
-            }
-        }
-    }
-
-    if (isMarquee) {
-        const mx = Math.min(marqueeStartX, marqueeEndX) * GRID_SIZE;
-        const my = Math.min(marqueeStartY, marqueeEndY) * GRID_SIZE;
-        const mw = Math.abs(marqueeEndX - marqueeStartX) * GRID_SIZE;
-        const mh = Math.abs(marqueeEndY - marqueeStartY) * GRID_SIZE;
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.15)';
-        ctx.fillRect(mx, my, mw, mh);
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.5 / scale;
-        ctx.setLineDash([6 / scale, 4 / scale]);
-        ctx.strokeRect(mx, my, mw, mh);
-        ctx.setLineDash([]);
-    }
 
     ctx.restore();
     syncLayerUI(layersUsed);
+    drawOverlay();
 }
 
 const FOB_AREA_TILES = 81;   // side of the dashed outline drawn around the FOB
 const SUPPLIES_PER_PALLET = 1800;
+const FOB_SUPPLIES = 1250;   // supplies the FOB provides; only the pallet maths subtracts it, the header total does not
 const PALLETS_PER_URAL = 2;
 
 function menuRow(menu, label, value, sub) {
@@ -1868,9 +1917,10 @@ function updateStats() {
     document.getElementById('stat-count').innerText = structures.length;
 
     // Build supplies dropdown
-    const pallets = Math.ceil(totalCost / SUPPLIES_PER_PALLET);
+    const pallets = Math.ceil(Math.max(0, totalCost - FOB_SUPPLIES) / SUPPLIES_PER_PALLET);
     const supplies = document.getElementById('supplies-menu');
     supplies.textContent = '';
+    menuRow(supplies, 'Supplied by FOB:', FOB_SUPPLIES);
     menuRow(supplies, 'Pallets required:', pallets);
     menuRow(supplies, 'Trips with Lakota:', pallets);
     menuRow(supplies, 'Trips with Ural:', Math.ceil(pallets / PALLETS_PER_URAL));
