@@ -486,3 +486,12 @@ canvas {
 .ghost-toggle.inactive {
     opacity: 0.5;
 }
+
+#overlayCanvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    background: transparent;
+    box-shadow: none;
+}
