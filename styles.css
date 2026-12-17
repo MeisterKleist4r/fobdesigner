@@ -39,6 +39,7 @@ header {
 
 header h1 { min-width: 0; white-space: nowrap; }
 header h1 .credit-text { white-space: normal; line-height: 1.25; }
+header h1 .app-icon { width: 28px; height: 28px; flex: none; }
 header .stats-bar { justify-self: end; }
 
 .blueprint-name {
@@ -272,6 +273,16 @@ sidebar {
     background: rgba(239, 68, 68, 0.3);
 }
 
+/* Cancel buttons in the windows: a red outline, the fill stays neutral */
+.btn-cancel {
+    border-color: var(--danger);
+}
+
+.btn-cancel:hover {
+    border-color: var(--danger);
+    background: rgba(239, 68, 68, 0.15);
+}
+
 /* Canvas Workspace */
 .canvas-container {
     flex: 1;
@@ -487,6 +498,7 @@ canvas {
     opacity: 0.5;
 }
 
+/* Transparent layer on top of the map canvas for the placement preview, selection outlines and selection box. It never takes mouse input. */
 #overlayCanvas {
     position: absolute;
     left: 0;
@@ -494,4 +506,84 @@ canvas {
     pointer-events: none;
     background: transparent;
     box-shadow: none;
+}
+
+/* Export Image window */
+.image-modal {
+    width: 1210px;
+    max-width: 96%;
+    max-height: 96vh;
+    overflow-y: auto;
+}
+
+.check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.9rem;
+    color: var(--text-main);
+    cursor: pointer;
+}
+
+.check-row input {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: none;
+    width: 17px;
+    height: 17px;
+    margin: 0;
+    border: 1px solid var(--text-muted);
+    border-radius: 3px;
+    background: #101216;
+    display: grid;
+    place-content: center;
+    cursor: pointer;
+}
+
+.check-row input:checked {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+/* the tick: a black check mark */
+.check-row input:checked::after {
+    content: '';
+    width: 4px;
+    height: 9px;
+    border: solid #000;
+    border-width: 0 2.5px 2.5px 0;
+    transform: translateY(-1px) rotate(45deg);
+}
+
+.check-row input:focus-visible {
+    outline: 2px solid var(--accent-hover);
+    outline-offset: 2px;
+}
+
+.check-row input:disabled {
+    cursor: default;
+}
+
+.check-row:has(input:disabled) {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.image-preview {
+    display: flex;
+    justify-content: center;
+    background: #0b0d12;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    padding: 8px;
+}
+
+.image-preview canvas {
+    max-width: 100%;
+    height: auto;
+}
+
+/* the line under the toggles keeps its height whatever it says, so the window never changes size */
+#img-info {
+    min-height: 1.4em;
 }
