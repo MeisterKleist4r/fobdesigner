@@ -972,6 +972,10 @@ function dragAction(buttons, shift, clientX, clientY, viaCamera) {
     return true;
 }
 
+function anyModalOpen() {
+    return Array.from(document.querySelectorAll('.modal')).some(m => m.style.display === 'flex');
+}
+
 const CAMERA_SPEED = 700;                 // screen pixels per second, the same at every zoom level
 const cameraKeys = { w: false, a: false, s: false, d: false };
 let cameraFrame = 0, cameraLast = 0;
@@ -1006,7 +1010,7 @@ window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;                                                 // leave Ctrl+S, Ctrl+D, ... alone
     const k = e.key.toLowerCase();
     if (!(k in cameraKeys) || k.length !== 1) return;
-    if (document.getElementById('exportModal').style.display === 'flex') return;                    // the Export / Import window is open
+    if (anyModalOpen()) return;                                                                      // the Export / Import or Export Image window is open
     e.preventDefault();
     cameraKeys[k] = true;
     if (!cameraFrame && typeof requestAnimationFrame === 'function') {
@@ -1027,7 +1031,7 @@ document.addEventListener('focusin', (e) => {                         // clickin
 // Runs before the main key handler below: Ctrl+Z / Ctrl+Y, Ctrl+C / Ctrl+V, and bracket the layout-changing keys
 window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
-    if (tag === 'TEXTAREA' || tag === 'INPUT') return;   // leave the browser's own undo alone while typing
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || anyModalOpen()) return;   // leave the browser's own undo alone while typing; nothing acts behind a window
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
     if (mod && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
@@ -1050,7 +1054,7 @@ window.addEventListener('keydown', (e) => {
 
 window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
-    if (tag === 'TEXTAREA' || tag === 'INPUT') return;   // don't act while typing (e.g. blueprint box)
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || anyModalOpen()) return;   // don't act while typing (e.g. blueprint box) or behind a window
 
     if ((e.key === 'r' || e.key === 'R') && selectedStructures.length > 1) {
         rotateSelectionGroup();   // several selected: turn them together around their common centre
@@ -1971,10 +1975,9 @@ function draw() {
 
     // Dashed 81x81 tile outline around each FOB, with the FOB in the centre (drawn under everything)
     structures.filter(st => st.type === BUILDING_TYPES.FOB_CENTER && isVisible(st)).forEach(fob => {
-        const fb = getStructureBounds(fob);
-        const half = FOB_AREA_TILES / 2;
-        const left = (fb.x + fb.w / 2 - half) * GRID_SIZE;
-        const top = (fb.y + fb.h / 2 - half) * GRID_SIZE;
+        const area = fobAreaRect(fob);
+        const left = area.x * GRID_SIZE;
+        const top = area.y * GRID_SIZE;
         ctx.save();
         ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
         ctx.lineWidth = 2 / scale;                       // same thickness on screen at any zoom
@@ -2000,9 +2003,20 @@ function draw() {
 }
 
 const FOB_AREA_TILES = 81;   // side of the dashed outline drawn around the FOB
+// The dashed outline around a FOB, in tiles, with the FOB in its centre
+function fobAreaRect(fob) {
+    const fb = getStructureBounds(fob), half = FOB_AREA_TILES / 2;
+    return { x: fb.x + fb.w / 2 - half, y: fb.y + fb.h / 2 - half, w: FOB_AREA_TILES, h: FOB_AREA_TILES };
+}
 const SUPPLIES_PER_PALLET = 1800;
 const FOB_SUPPLIES = 1250;   // supplies the FOB provides; only the pallet maths subtracts it, the header total does not
 const PALLETS_PER_URAL = 2;
+
+// Pallets and trips needed for a build supplies total: the FOB supplies part of it, a Lakota carries one pallet, a Ural two
+function logistics(total) {
+    const pallets = Math.ceil(Math.max(0, total - FOB_SUPPLIES) / SUPPLIES_PER_PALLET);
+    return { pallets, lakota: pallets, ural: Math.ceil(pallets / PALLETS_PER_URAL) };
+}
 
 function menuRow(menu, label, value, sub) {
     const li = document.createElement('li');
@@ -2027,39 +2041,44 @@ function menuRow(menu, label, value, sub) {
     return li;
 }
 
-function updateStats() {
-    let totalCost = 0;
-    const counts = {};
-    const costs = {};
-
-    structures.forEach(s => {
-        let def = BUILDABLES[s.type];
-        if (def) {
-            const cost = isFreeTopping(s) ? 0 : def.supplyCost;
-            totalCost += cost;
-            counts[def.name] = (counts[def.name] || 0) + 1;
-            costs[def.name] = (costs[def.name] || 0) + cost;
-        }
+// Total supplies and one row per building type (count and supply cost) for a list of structures.
+// Free roof hescos count as 0. Rows are ordered by count, then name. Used by the header dropdowns and the image export.
+function summarize(list) {
+    let total = 0;
+    const byName = {};
+    list.forEach(s => {
+        const def = BUILDABLES[s.type];
+        if (!def) return;
+        const cost = isFreeTopping(s) ? 0 : def.supplyCost;
+        total += cost;
+        const r = byName[def.name] || (byName[def.name] = { name: def.name, count: 0, cost: 0 });
+        r.count++;
+        r.cost += cost;
     });
+    const rows = Object.values(byName).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    return { total, rows };
+}
+
+function updateStats() {
+    const { total: totalCost, rows } = summarize(structures);
 
     document.getElementById('stat-materials').innerText = totalCost;
     document.getElementById('stat-count').innerText = structures.length;
 
     // Build supplies dropdown
-    const pallets = Math.ceil(Math.max(0, totalCost - FOB_SUPPLIES) / SUPPLIES_PER_PALLET);
+    const { pallets, lakota, ural } = logistics(totalCost);
     const supplies = document.getElementById('supplies-menu');
     supplies.textContent = '';
     menuRow(supplies, 'Supplied by FOB:', FOB_SUPPLIES);
     menuRow(supplies, 'Pallets required:', pallets);
-    menuRow(supplies, 'Trips with Lakota:', pallets);
-    menuRow(supplies, 'Trips with Ural:', Math.ceil(pallets / PALLETS_PER_URAL));
+    menuRow(supplies, 'Trips with Lakota:', lakota);
+    menuRow(supplies, 'Trips with Ural:', ural);
 
     // Structures dropdown: every placed type with its count
     const list = document.getElementById('structures-menu');
     list.textContent = '';
-    const names = Object.keys(counts).sort((a, b) => counts[b] - counts[a] || a.localeCompare(b));
-    if (names.length === 0) menuRow(list, 'No structures placed').classList.add('empty');
-    names.forEach(n => menuRow(list, n, counts[n], costs[n]));
+    if (rows.length === 0) menuRow(list, 'No structures placed').classList.add('empty');
+    rows.forEach(r => menuRow(list, r.name, r.count, r.cost));
 }
 
 function toggleStatDropdown(id, e) {
@@ -2097,6 +2116,354 @@ function toggleInfoPanel(event) {
 
 document.addEventListener('mousedown', e => { if (!e.target.closest('#info-corner')) setInfoPanel(false); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') setInfoPanel(false); });
+
+// ---------------------------------------------------------------------------
+// Export as image
+//   A PNG of the base: dark background with the grid, the blueprint name centred over the map, and optionally the total
+//   supplies and a list of every structure. Drawn offscreen with the game's own drawing code.
+//   "Every layer separately" makes one image per layer in use; they all share one size, scale and map area.
+// ---------------------------------------------------------------------------
+const IMG_TILE_PX = 40;       // pixels per tile, unless the base is so large that the image would exceed IMG_MAX_SIDE
+const IMG_MAX_SIDE = 6000;    // longest side of an exported image, in pixels
+const IMG_MARGIN_TILES = 3;   // empty tiles around the outermost structures
+const IMG_PAD = 24;
+const IMG_HEADER_H = 64;          // room for the title and the total supplies
+const IMG_HEADER_H_PALLETS = 80;  // taller when the pallets and trips line is added under the total
+const IMG_BRAND_NAME = 'WD BLUEPRINTER';   // top left of every image, with the app icon
+const IMG_ICON_PX = 30;
+const IMG_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+
+// The layer a structure belongs to: the one its underside is in (the same rule Layer View uses)
+function layerOfStructure(s) { return Math.floor(((s.z || 0) + Z_EPS) / LAYER_HEIGHT) + 1; }
+
+function imageLayers() {
+    return [...new Set(structures.map(layerOfStructure))].sort((a, b) => a - b);
+}
+
+function imageTitle(layer) {
+    const name = getBlueprintName() || 'Unnamed FOB';
+    return layer ? name + ' - Layer ' + layer : name;
+}
+
+// Map area in whole tiles: everything placed (all layers) plus a margin, kept inside the grid
+function imageBounds(withFob) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const grow = r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); };
+    structures.forEach(s => {
+        grow(getStructureBounds(s));
+        if (withFob && s.type === BUILDING_TYPES.FOB_CENTER) grow(fobAreaRect(s));
+    });
+    x0 = Math.max(0, Math.floor(x0 - IMG_MARGIN_TILES));
+    y0 = Math.max(0, Math.floor(y0 - IMG_MARGIN_TILES));
+    x1 = Math.min(COLS, Math.ceil(x1 + IMG_MARGIN_TILES));
+    y1 = Math.min(ROWS, Math.ceil(y1 + IMG_MARGIN_TILES));
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+// Works out one layout for all the images of an export, so that they have the same size and scale
+function planImages(opts) {
+    if (!structures.length) return null;
+    const bounds = imageBounds(opts.fob);
+    const layers = opts.perLayer ? imageLayers() : [null];
+    const jobs = layers.map(k => {
+        const shown = k === null ? structures : structures.filter(s => layerOfStructure(s) === k);
+        return { layer: k, title: imageTitle(k), shown, summary: summarize(shown) };
+    });
+
+    const m = document.createElement('canvas').getContext('2d');
+    const width = (font, text) => { m.font = font; return m.measureText(text).width; };
+    const F = { title: '700 30px ' + IMG_FONT, label: '600 15px ' + IMG_FONT, cost: '700 30px ' + IMG_FONT,
+                palletLabel: '500 15px ' + IMG_FONT, palletValue: '700 15px ' + IMG_FONT,
+                head: '700 13px ' + IMG_FONT, row: '500 16px ' + IMG_FONT, rowBold: '700 16px ' + IMG_FONT };
+
+    // Pallets and trips are for the whole base, whichever layer an image shows
+    const lg = logistics(summarize(structures).total);
+    const palletItems = opts.pallets ? [['Pallets needed', lg.pallets], ['Trips with Lakota', lg.lakota], ['Trips with Ural', lg.ural]] : [];
+    const palletPrefix = j => (j.layer !== null ? 'Whole base:  ' : '');
+    const palletWidth = j => palletItems.length ? width(F.palletLabel, palletPrefix(j)) + palletItems.reduce((t, [l, v], i) => t + (i ? 22 : 0) + width(F.palletLabel, l) + 6 + width(F.palletValue, String(v)), 0) : 0;
+    const brandW = IMG_ICON_PX + 10 + width(F.cost, IMG_BRAND_NAME);   // icon and app name at the top left
+    const headerParts = [];   // per image: the title's width and the width of what sits at the top right
+    let nameW = width(F.head, 'STRUCTURES'), countW = 0, costW = 0, listRows = 0;
+    jobs.forEach(j => {
+        const costBlockW = opts.cost ? width(F.label, 'Build supplies') + 10 + width(F.cost, String(j.summary.total)) : 0;
+        const rightW = Math.max(costBlockW, palletWidth(j));
+        headerParts.push({ titleW: width(F.title, j.title), rightW });
+        const rows = j.summary.rows.concat([{ name: 'Total', count: j.shown.length, cost: j.summary.total }]);
+        listRows = Math.max(listRows, rows.length);
+        rows.forEach(r => {
+            nameW = Math.max(nameW, width(F.rowBold, r.name));
+            countW = Math.max(countW, width(F.rowBold, String(r.count)));
+            costW = Math.max(costW, width(F.row, '(' + r.cost + ')'));
+        });
+    });
+    if (!opts.cost) costW = 0;
+    const list = opts.list ? {
+        nameW, countW, costW,
+        w: Math.ceil(16 + nameW + 28 + countW + (costW ? 12 + costW : 0) + 16),
+        h: 40 + listRows * 28 + 12
+    } : null;
+
+    const gap = 24;
+    const fixedW = IMG_PAD * 2 + (list ? gap + list.w : 0);
+    const headerH = opts.pallets ? IMG_HEADER_H_PALLETS : IMG_HEADER_H;
+    const px = Math.max(4, Math.floor(Math.min(IMG_TILE_PX, (opts.maxSide - fixedW) / bounds.w, (opts.maxSide - IMG_PAD * 2 - headerH) / bounds.h)));
+    const mapW = bounds.w * px, mapH = bounds.h * px;
+    // The title is centred over the map (but never starts left of the margin); the header must leave room for it and for the top right block
+    // (and the title never runs into the app name at the top left)
+    const titleCentre = p => Math.max(mapW / 2, brandW + 32 + p.titleW / 2);   // distance of the title's centre from the left margin
+    const headerW = Math.max(...headerParts.map(p => titleCentre(p) + p.titleW / 2 + (p.rightW ? 48 + p.rightW : 0)));
+    const W = Math.ceil(Math.max(IMG_PAD * 2 + mapW + (list ? gap + list.w : 0), IMG_PAD * 2 + headerW));
+    const H = Math.ceil(IMG_PAD * 2 + headerH + Math.max(mapH, list ? list.h : 0));
+    return { opts, bounds, jobs, list, F, px, mapW, mapH, gap, W, H, palletItems, headerH, brandW };
+}
+
+// The app icon from the header: a blueprint sheet with a grid, tilted 15 degrees to the left
+function drawAppIcon(g, x, y, size) {
+    const sheet = new Path2D('M3 3h20l6 6v20H3z'), flap = new Path2D('M23 3v6h6z');
+    g.save();
+    g.translate(x, y);
+    g.scale(size / 32, size / 32);
+    g.translate(16, 16);
+    g.rotate(-15 * Math.PI / 180);
+    g.scale(0.93, 0.93);
+    g.translate(-16, -16);
+    g.fillStyle = '#1e4fa3';
+    g.fill(sheet);
+    g.save();
+    g.clip(sheet);
+    g.strokeStyle = 'rgba(147, 197, 253, 0.65)';
+    g.lineWidth = 0.7;
+    g.beginPath();
+    [9.5, 16, 22.5].forEach(v => { g.moveTo(v, 3); g.lineTo(v, 29); g.moveTo(3, v); g.lineTo(29, v); });
+    g.stroke();
+    g.restore();
+    g.strokeStyle = '#93c5fd';
+    g.lineWidth = 1.6;
+    g.lineJoin = 'round';
+    g.stroke(sheet);
+    g.fillStyle = '#3b78d1';
+    g.fill(flap);
+    g.stroke(flap);
+    g.restore();
+}
+
+function renderImage(job, plan) {
+    const { opts, bounds, list, F, px, mapW, mapH, palletItems } = plan;
+    const out = document.createElement('canvas');
+    out.width = plan.W;
+    out.height = plan.H;
+    const g = out.getContext('2d');
+    g.fillStyle = '#0b0d12';
+    g.fillRect(0, 0, plan.W, plan.H);
+
+    // Title centred over the map, total supplies at the top right
+    g.textBaseline = 'alphabetic';
+    g.textAlign = 'center';
+    g.font = F.title;
+    g.fillStyle = '#f8fafc';
+    const titleW = g.measureText(job.title).width;
+    g.fillText(job.title, IMG_PAD + Math.max(mapW / 2, plan.brandW + 32 + titleW / 2), IMG_PAD + 32);
+
+    // The app icon (the header's tilted blueprint sheet) and name at the top left
+    drawAppIcon(g, IMG_PAD, IMG_PAD + 6, IMG_ICON_PX);
+    g.textAlign = 'left';
+    g.font = F.cost;   // same size and baseline as the build supplies number
+    g.fillStyle = '#d97706';
+    g.fillText(IMG_BRAND_NAME, IMG_PAD + IMG_ICON_PX + 10, IMG_PAD + 32);
+    g.textAlign = 'center';
+    if (opts.cost) {
+        g.textAlign = 'right';
+        g.font = F.cost;
+        g.fillStyle = '#d97706';
+        g.fillText(String(job.summary.total), plan.W - IMG_PAD, IMG_PAD + 32);
+        const numW = g.measureText(String(job.summary.total)).width;
+        g.font = F.label;
+        g.fillStyle = '#94a3b8';
+        g.fillText('Build supplies', plan.W - IMG_PAD - numW - 10, IMG_PAD + 32);
+    }
+
+    if (palletItems.length) {   // under the total supplies, or alone at the top right when that is off
+        const y = IMG_PAD + (opts.cost ? 58 : 32);
+        let x = plan.W - IMG_PAD;
+        g.textAlign = 'right';
+        for (let i = palletItems.length - 1; i >= 0; i--) {
+            const [label, value] = palletItems[i];
+            g.font = F.palletValue;
+            g.fillStyle = '#f8fafc';
+            g.fillText(String(value), x, y);
+            x -= g.measureText(String(value)).width + 6;
+            g.font = F.palletLabel;
+            g.fillStyle = '#94a3b8';
+            g.fillText(label, x, y);
+            x -= g.measureText(label).width + (i ? 22 : 0);
+        }
+        if (job.layer !== null) {
+            g.fillStyle = '#94a3b8';
+            g.fillText('Whole base:  ', x, y);
+        }
+    }
+
+    // The map: background and grid like the app, then the structures through the game's own drawing code
+    const mx = IMG_PAD, my = IMG_PAD + plan.headerH;
+    const s = px / GRID_SIZE;
+    g.save();
+    g.beginPath();
+    g.rect(mx, my, mapW, mapH);
+    g.clip();
+    g.translate(mx, my);
+    g.scale(s, s);
+    g.translate(-bounds.x * GRID_SIZE, -bounds.y * GRID_SIZE);
+    g.fillStyle = '#161922';
+    g.fillRect(bounds.x * GRID_SIZE, bounds.y * GRID_SIZE, bounds.w * GRID_SIZE, bounds.h * GRID_SIZE);
+    const gridPath = step => {
+        g.beginPath();
+        for (let x = Math.ceil(bounds.x / step) * step; x <= bounds.x + bounds.w; x += step) { g.moveTo(x * GRID_SIZE, bounds.y * GRID_SIZE); g.lineTo(x * GRID_SIZE, (bounds.y + bounds.h) * GRID_SIZE); }
+        for (let y = Math.ceil(bounds.y / step) * step; y <= bounds.y + bounds.h; y += step) { g.moveTo(bounds.x * GRID_SIZE, y * GRID_SIZE); g.lineTo((bounds.x + bounds.w) * GRID_SIZE, y * GRID_SIZE); }
+        g.stroke();
+    };
+    g.strokeStyle = '#282f3f'; g.lineWidth = 1; gridPath(1);
+    g.strokeStyle = '#3b475c'; g.lineWidth = 1.5; gridPath(5);
+    g.strokeStyle = '#64748b'; g.lineWidth = 2.5; g.strokeRect(0, 0, COLS * GRID_SIZE, ROWS * GRID_SIZE);
+
+    if (opts.fob) {
+        job.shown.filter(st => st.type === BUILDING_TYPES.FOB_CENTER).forEach(fob => {
+            const a = fobAreaRect(fob);
+            g.save();
+            g.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+            g.lineWidth = 2 / s;
+            g.setLineDash([12 / s, 8 / s]);
+            g.strokeRect(a.x * GRID_SIZE, a.y * GRID_SIZE, a.w * GRID_SIZE, a.h * GRID_SIZE);
+            g.restore();
+        });
+    }
+
+    // One image per layer shows that layer, with the layers below it faint when the app's "lower layers" option is on
+    const ghost = job.layer !== null && ghostLower;
+    const drawn = structures.filter(st => job.layer === null || layerOfStructure(st) === job.layer || (ghost && layerOfStructure(st) < job.layer))
+        .sort((a, b) => ((a.z || 0) - (b.z || 0)) || (getLayerPriority(a.type) - getLayerPriority(b.type)));
+    const mainCtx = ctx;
+    ctx = g;                                   // drawStructure draws on the global ctx
+    try {
+        drawn.forEach(st => drawStructure(st, job.layer !== null && layerOfStructure(st) < job.layer ? GHOST_ALPHA : 1.0));
+    } finally {
+        ctx = mainCtx;
+    }
+    g.restore();
+    g.strokeStyle = '#334155';
+    g.lineWidth = 1;
+    g.strokeRect(mx - 0.5, my - 0.5, mapW + 1, mapH + 1);
+
+    // The list of structures
+    if (list) {
+        const lx = mx + mapW + plan.gap, ly = my;
+        g.fillStyle = '#12151c';
+        g.fillRect(lx, ly, list.w, list.h);
+        g.strokeStyle = '#2a3142';
+        g.strokeRect(lx + 0.5, ly + 0.5, list.w - 1, list.h - 1);
+        g.textBaseline = 'alphabetic';
+        g.textAlign = 'left';
+        g.font = F.head;
+        g.fillStyle = '#94a3b8';
+        g.fillText('STRUCTURES', lx + 16, ly + 26);
+        const costRight = lx + list.w - 16;
+        const countRight = costRight - (list.costW ? list.costW + 12 : 0);
+        const rows = job.summary.rows;
+        let y = ly + 40;
+        const line = (r, bold) => {
+            y += 28;
+            g.textAlign = 'left';
+            g.font = bold ? F.rowBold : F.row;
+            g.fillStyle = bold ? '#f8fafc' : '#e2e8f0';
+            g.fillText(r.name, lx + 16, y - 8);
+            g.textAlign = 'right';
+            g.font = F.rowBold;
+            g.fillStyle = '#d97706';
+            g.fillText(String(r.count), countRight, y - 8);
+            if (list.costW) {
+                g.font = F.row;
+                g.fillStyle = '#94a3b8';
+                g.fillText('(' + r.cost + ')', costRight, y - 8);
+            }
+        };
+        rows.forEach(r => line(r, false));
+        g.strokeStyle = '#2a3142';
+        g.beginPath(); g.moveTo(lx + 16, y + 10.5); g.lineTo(lx + list.w - 16, y + 10.5); g.stroke();
+        y += 8;
+        line({ name: 'Total', count: job.shown.length, cost: job.summary.total }, true);
+    }
+    return out;
+}
+
+// ---- The Export Image window ----
+function imageOptions(maxSide) {
+    return {
+        cost: document.getElementById('img-cost').checked,
+        list: document.getElementById('img-list').checked,
+        pallets: document.getElementById('img-pallets').checked,
+        fob: document.getElementById('img-fob').checked,
+        perLayer: document.getElementById('img-layers').checked && imageLayers().length > 1,
+        maxSide: maxSide || IMG_MAX_SIDE
+    };
+}
+
+function openImageModal() {
+    document.getElementById('imageModal').style.display = 'flex';
+    refreshImagePreview();
+}
+
+function closeImageModal() {
+    document.getElementById('imageModal').style.display = 'none';
+}
+
+function refreshImagePreview() {
+    const layersBox = document.getElementById('img-layers');
+    const multiple = imageLayers().length > 1;
+    layersBox.disabled = !multiple;
+    document.getElementById('img-layers-note').textContent = multiple ? '' : (structures.length ? ' (only one layer in use)' : '');
+    const info = document.getElementById('img-info');
+    const preview = document.getElementById('img-preview');
+    const button = document.getElementById('img-download');
+    const pc = preview.getContext('2d');
+    pc.fillStyle = '#0b0d12';
+    pc.fillRect(0, 0, preview.width, preview.height);   // the preview is always the same size; the image is fitted inside it
+    const plan = planImages(imageOptions());
+    if (!plan) {
+        info.textContent = 'Nothing to export yet. Place some structures first.';
+        button.disabled = true;
+        return;
+    }
+    button.disabled = false;
+    const n = plan.jobs.length;
+    info.textContent = (n > 1 ? n + ' images (layers ' + plan.jobs.map(j => j.layer).join(', ') + '), each ' : '') + plan.W + ' × ' + plan.H + ' px';
+    const full = renderImage(plan.jobs[0], plan);
+    const fit = Math.min(preview.width / plan.W, preview.height / plan.H);
+    const pw = Math.round(plan.W * fit), ph = Math.round(plan.H * fit);
+    pc.imageSmoothingQuality = 'high';
+    pc.drawImage(full, Math.round((preview.width - pw) / 2), Math.round((preview.height - ph) / 2), pw, ph);
+}
+
+async function downloadBlueprintImages() {
+    const plan = planImages(imageOptions());
+    if (!plan) return;
+    const button = document.getElementById('img-download');
+    button.disabled = true;
+    try {
+        for (let i = 0; i < plan.jobs.length; i++) {
+            const job = plan.jobs[i];
+            const blob = await new Promise(res => renderImage(job, plan).toBlob(res, 'image/png'));
+            if (!blob) { alert('The image could not be created. The base may be too large.'); break; }
+            saveBlob(blob, fileBaseName() + (job.layer ? ' - Layer ' + job.layer : '') + '.png');
+            if (i < plan.jobs.length - 1) await new Promise(r => setTimeout(r, 400));   // browsers ask before allowing a burst of downloads
+        }
+        closeImageModal();
+    } finally {
+        button.disabled = false;
+    }
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.getElementById('imageModal').style.display === 'flex') closeImageModal();
+});
 
 function clearGrid() {
     if (confirm("Are you sure you want to clear your FOB layout?")) {
@@ -2171,18 +2538,26 @@ function importBlueprint() {
     loadBlueprintText(document.getElementById('blueprintCode').value);
 }
 
-// Download the current blueprint as a .json file named after the blueprint
-function downloadBlueprint() {
-    const data = JSON.stringify({ name: getBlueprintName(), structures: structures }, null, 2);
-    const base = getBlueprintName().replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'wardogs-fob';
-    const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+// The blueprint's name made safe to use as a file name
+function fileBaseName() {
+    return getBlueprintName().replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'wardogs-fob';
+}
+
+function saveBlob(blob, fileName) {
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = base + '.json';
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// Download the current blueprint as a .json file named after the blueprint
+function downloadBlueprint() {
+    const data = JSON.stringify({ name: getBlueprintName(), structures: structures }, null, 2);
+    saveBlob(new Blob([data], { type: 'application/json' }), fileBaseName() + '.json');
 }
 
 // Pick a .json file and load it straight away
