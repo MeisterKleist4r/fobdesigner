@@ -587,3 +587,33 @@ canvas {
 #img-info {
     min-height: 1.4em;
 }
+
+/* 3D preview: the window is 90% of the browser window, the picture fills what is left under the controls */
+.view3d-modal {
+    width: 90vw;
+    max-width: none;
+    height: 90vh;
+    box-sizing: border-box;
+}
+
+.view3d-stage {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    background: #0b0d12;
+    border: 1px solid var(--panel-border);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+/* the canvas is dragged, never selected */
+#v3-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+#v3-canvas:active { cursor: grabbing; }
