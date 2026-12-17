@@ -60,7 +60,7 @@ const BUILDING_TYPES = {
 
 /** @type {Object.<string, Building>} */
 const BUILDABLES = {
-    [BUILDING_TYPES.FOB_CENTER]: { name: 'FOB', supplyCost: 0, monetaryCost: 7500, costType: COST_TYPE.MONETARY, w: 3, h: 3, height: 1, canOverlap: false, canBeOverlapped: false },
+    [BUILDING_TYPES.FOB_CENTER]: { name: 'FOB', supplyCost: 0, monetaryCost: 7500, costType: COST_TYPE.MONETARY, w: 3, h: 3, height: 9, canOverlap: false, canBeOverlapped: false },
     [BUILDING_TYPES.BREMER]: { name: 'Bremer Wall', supplyCost: 27, w: 1, h: 1, height: 3, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.HESCO_SMALL]: { name: 'Hesco Block (Small)', supplyCost: 13, w: 1, h: 1, height: 1, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.HESCO_TALL]: { name: 'Hesco Block (Large)', supplyCost: 19, w: 1, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
@@ -74,7 +74,7 @@ const BUILDABLES = {
     [BUILDING_TYPES.BUNKER]: { name: 'Bunker', supplyCost: 161, w: 4, h: 4, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', supplyCost: 161, w: 4, h: 4, height: 4, canOverlap: false, canBeOverlapped: true },
     [BUILDING_TYPES.MORTAR]: { name: 'Mortar Emplacement', supplyCost: 481, w: 3, h: 3, height: 1, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.DRILL]: { name: 'Oil Drill', supplyCost: 2201, w: 3, h: 4, height: 8, canOverlap: false, canBeOverlapped: false },
+    [BUILDING_TYPES.DRILL]: { name: 'Oil Drill', supplyCost: 2201, w: 3, h: 4, height: 10, canOverlap: false, canBeOverlapped: false },
     [BUILDING_TYPES.REFUEL_STATION]: { name: 'Refuel Station', supplyCost: 161, w: 2, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.TALON]: { name: 'Talon 9K-SAM', supplyCost: 521, w: 2, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
     [BUILDING_TYPES.CIWS]: { name: 'Vanguard CIWS', supplyCost: 961, w: 4, h: 4, height: 3, canOverlap: true, canBeOverlapped: false },
