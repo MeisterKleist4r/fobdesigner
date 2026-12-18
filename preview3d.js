@@ -529,7 +529,7 @@ function openView3d() {
     const canvas = document.getElementById('v3-canvas');
     if (!view3d.gl) {
         let ok = false;
-        try { ok = v3Init(canvas); } catch (err) { console.error(err); }
+        try { ok = v3Init(canvas); } catch (err) { console.error("openView3d: Error opening 3D view", err); }
         if (!ok) { alert('3D preview needs WebGL, which this browser does not offer.'); return; }
         wireView3d(canvas);
     }
