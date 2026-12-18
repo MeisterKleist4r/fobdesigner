@@ -160,7 +160,7 @@ window.onload = () => {
 const STORAGE_KEY = 'wardogs-fob-designer-layout-v1';
 
 function saveLayout() {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(structures)); } catch (e) { /* storage blocked or full */ }
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(structures)); } catch (e) { console.error("saveLayout: Storage blocked or full", e); }
 }
 
 const NAME_STORAGE_KEY = 'wardogs-fob-designer-name-v1';
@@ -177,7 +177,7 @@ function setBlueprintName(name) {
 }
 
 function saveBlueprintName() {
-    try { localStorage.setItem(NAME_STORAGE_KEY, getBlueprintName()); } catch (e) { /* storage blocked */ }
+    try { localStorage.setItem(NAME_STORAGE_KEY, getBlueprintName()); } catch (e) { console.error("saveBlueprintName: Storage blocked", e); }
 }
 
 function onBlueprintNameInput() { saveBlueprintName(); }
@@ -187,7 +187,7 @@ function loadSavedName() {
         const name = localStorage.getItem(NAME_STORAGE_KEY);
         const el = document.getElementById('blueprint-name');
         if (el && typeof name === 'string') el.value = name.slice(0, 40);
-    } catch (e) { /* ignore */ }
+    } catch (e) { console.warn("loadSavedName: Unable to load saved name"); }
 }
 
 function loadSavedLayout() {
@@ -201,7 +201,7 @@ function loadSavedLayout() {
             Number.isFinite(o.x) && Number.isFinite(o.y));
         structures = withHeights(valid);
         selectedStructures = [];
-    } catch (e) { /* missing or broken save: start empty */ }
+    } catch (e) { console.warn("loadSavedLayout: Missing or broken save: start empty", e); }
 }
 
 window.addEventListener('pagehide', saveLayout);
@@ -2526,8 +2526,9 @@ function loadBlueprintText(text) {
         commitAction();
         closeExportModal();
         return true;
-    } catch (err) {
+    } catch (e) {
         alert('Error parsing JSON blueprint code.');
+        console.error("loadBlueprintText: Error parsing JSON blueprint code", e);
         return false;
     }
 }
