@@ -513,7 +513,6 @@ function rebuildScene3d() {
     const list = structures.filter(s => !opts.followLayers || isVisible(s));
     view3d.scene = buildScene3d(list, opts);
     ['tris', 'ground', 'groundLines', 'lines'].forEach(k => v3Upload(k, view3d.scene[k]));
-    document.getElementById('v3-info').textContent = list.length ? list.length + ' structure' + (list.length === 1 ? '' : 's') : 'Nothing placed yet';
     v3Fit();
     v3Request();
 }
