@@ -1648,8 +1648,6 @@ function drawStructure(s, alpha = 1.0) {
     let rot = s.rotation || 0;
     let w = def.w || 1;
     let h = def.h || 1;
-    let px = s.x * GRID_SIZE;
-    let py = s.y * GRID_SIZE;
     
     let rw = w * GRID_SIZE;
     let rh = h * GRID_SIZE;
