@@ -39,8 +39,14 @@
     <div class="main-container">
         <sidebar>
             <div id="buildables"></div>
+            <div id="prefabs" hidden>
+                <button type="button" class="btn" onclick="openPrefabNameModal()">Save Selection as Prefab</button>
+                <button type="button" class="btn" onclick="openPrefabIoModal()">Import / Export Prefab</button>
+                <div class="prefab-status" id="prefab-status" role="status"></div>
+                <div id="prefab-list"></div>
+            </div>
 
-            <div class="section-title">Placement Settings</div>
+            <div class="sidebar-fixed">
             <div class="tool-grid">
                 <button class="tool-btn active" id="btn-snap" onclick="toggleSnap()">
                     <span class="tool-name">📌 Snap Mode</span>
@@ -70,9 +76,10 @@
 
             <div class="action-buttons">
                 <button class="btn" onclick="openView3d()">3D Preview</button>
-                <button class="btn" onclick="openExportModal()">Export / Import Blueprint</button>
+                <button class="btn" onclick="openExportModal()">Import / Export Blueprint</button>
                 <button class="btn" onclick="openImageModal()">Export Image</button>
                 <button class="btn btn-danger" onclick="clearGrid()">Clear All Layout</button>
+            </div>
             </div>
         </sidebar>
 
@@ -80,6 +87,10 @@
             <canvas id="fobCanvas"></canvas>
             <canvas id="overlayCanvas"></canvas>
             <div class="layer-controls" id="layer-controls" style="display: none;"></div>
+            <div class="canvas-controls sidebar-tabs" role="tablist" aria-label="Sidebar">
+                <button type="button" class="icon-btn sidebar-tab active" id="tab-buildings" role="tab" aria-selected="true" aria-label="Buildings" title="Buildings" onclick="showSidebarTab('buildings')">🔨</button>
+                <button type="button" class="icon-btn sidebar-tab" id="tab-prefabs" role="tab" aria-selected="false" aria-label="Prefabs" title="Prefabs" onclick="showSidebarTab('prefabs')">📁</button>
+            </div>
             <div class="info-corner" id="info-corner">
                 <div class="info-panel" id="info-panel" role="dialog" aria-label="Keyboard shortcuts" style="display: none;">
                     <div class="info-title">Keyboard shortcuts</div>
@@ -105,13 +116,53 @@
                     <button class="icon-btn ghost-toggle" id="btn-total-height" onclick="toggleTotalHeight()" title="Height tags show the object's total height (top edge) instead of how far it is raised">📏 Total Height</button>
                 </div>
                 <div class="canvas-controls">
-                    <button class="icon-btn ghost-toggle active inactive" id="btn-ghost-lower" onclick="toggleGhostLower()" title="Layer View: show the layers below at 15% opacity">👻 Lower layers</button>
+                    <button class="icon-btn ghost-toggle active" id="btn-ghost-lower" disabled onclick="toggleGhostLower()" title="Layer View: show the layers below at 15% opacity">👻 Lower layers</button>
                 </div>
                 <div class="canvas-controls">
-                    <button class="icon-btn" onclick="zoomIn()" title="Zoom In">+</button>
-                    <button class="icon-btn" onclick="zoomOut()" title="Zoom Out">-</button>
                     <button class="icon-btn" onclick="resetView()" title="Reset View">⟲</button>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Name-your-prefab Modal (hidden until "Save Selection as Prefab" is pressed) -->
+    <div class="modal" id="prefabNameModal" onmousedown="if (event.target === this) closePrefabNameModal()">
+        <div class="modal-content confirm-modal" role="dialog" aria-labelledby="prefab-name-title">
+            <h3 id="prefab-name-title">Save Selection as Prefab</h3>
+            <p class="legend" id="prefab-name-info"></p>
+            <input type="text" id="prefab-name-input" class="blueprint-name" maxlength="40" placeholder="Prefab name" autocomplete="off" spellcheck="false"
+                onkeydown="if (event.key === 'Enter') { event.preventDefault(); savePrefabFromSelection(); }">
+            <div class="prefab-name-error" id="prefab-name-error" role="alert"></div>
+            <div style="display: flex; gap: 10px;">
+                <button class="btn btn-primary" style="flex:1;" onclick="savePrefabFromSelection()">Save Prefab</button>
+                <button class="btn btn-cancel" style="flex:1;" onclick="closePrefabNameModal()">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Import / Export Prefab Modal -->
+    <div class="modal" id="prefabIoModal" onmousedown="if (event.target === this) closePrefabIoModal()">
+        <div class="modal-content confirm-modal" role="dialog" aria-labelledby="prefab-io-title">
+            <h3 id="prefab-io-title">Import / Export Prefab</h3>
+            <p class="legend">Import blueprint .json files, or a .zip with several of them, as prefabs. Each file becomes one prefab, named after the blueprint. Export saves every prefab in your list as its own blueprint .json file inside one .zip.</p>
+            <input type="file" id="prefabFile" accept=".json,.zip,application/json,application/zip" multiple style="display: none;" onchange="onPrefabFilesChosen(this)">
+            <div style="display: flex; gap: 10px;">
+                <button class="btn" style="flex:1;" onclick="choosePrefabFiles()">Import (.json or .zip)</button>
+                <button class="btn" style="flex:1;" id="prefab-export-btn" onclick="exportPrefabsZip()">Export all as .zip</button>
+            </div>
+            <div class="prefab-status" id="prefab-io-status" role="status"></div>
+            <button class="btn btn-cancel" onclick="closePrefabIoModal()">Close</button>
+        </div>
+    </div>
+
+    <!-- Confirmation Modal (hidden until a destructive action asks for it) -->
+    <div class="modal" id="confirmModal" onmousedown="if (event.target === this) closeConfirm()">
+        <div class="modal-content confirm-modal" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+            <h3 id="confirm-title"></h3>
+            <p class="legend" id="confirm-text"></p>
+            <div style="display: flex; gap: 10px;">
+                <button class="btn btn-danger" id="confirm-ok" style="flex:1;" onclick="acceptConfirm()"></button>
+                <button class="btn btn-cancel" id="confirm-cancel" style="flex:1;" onclick="closeConfirm()">Cancel</button>
             </div>
         </div>
     </div>
@@ -139,7 +190,7 @@
         <div class="modal-content view3d-modal">
             <h3>3D preview</h3>
             <label class="check-row"><input type="checkbox" id="v3-fob" onchange="rebuildScene3d()"> Show the dashed FOB outline (81 x 81 tiles)</label>
-            <label class="check-row"><input type="checkbox" id="v3-layers" onchange="rebuildScene3d()"> Follow Layer View (hide or fade layers like the editor does)</label>
+            <div id="v3-layer-row" class="check-line" style="display: none;"></div>
             <div class="legend" id="v3-help">Drag: orbit &middot; W A S D or Right-drag: move &middot; Wheel: zoom &middot; Q E or Arrow keys: orbit &middot; Double-click: reset view &middot;</div>
             <div class="view3d-stage"><canvas id="v3-canvas" width="1140" height="630"></canvas></div>
             <div style="display: flex; gap: 10px;">
