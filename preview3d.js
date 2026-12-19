@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // 3D Preview: every structure as a plain block (footprint x height), in an isometric (orthographic) view
 // you can orbit. Self-contained WebGL, no libraries, works offline.
-// Reads the app's own data: structures, BUILDABLES, getStructureBounds, heightOf, fobAreaRect, isVisible/isGhost.
+// Reads the app's own data: structures, BUILDABLES, getStructureBounds, heightOf, fobAreaRect, layerOfStructure.
 // ---------------------------------------------------------------------------
 
 const V3_ISO_YAW = 45;                       // the classic isometric angles
@@ -12,6 +12,7 @@ const V3_GROUND = [0.086, 0.098, 0.133];     // #161922, the app's grid backgrou
 const V3_GRID = [0.157, 0.184, 0.247];       // #282f3f
 const V3_GRID_MAJOR = [0.231, 0.278, 0.361]; // #3b475c
 const V3_FOB_LINE = [0.392, 0.455, 0.545];   // #64748b
+const V3_GROUND_FADE = 8;                     // the ground's rim fades into the background over this many tiles
 const V3_EDGE_FACTOR = 0.55;                 // block outlines are the block colour, darker
 const V3_ROUND_SIDES = 32;                   // how many flat faces make up a round part
 const V3_LIGHT = [0.42, 0.8, 0.3];           // fixed in the world, so the shading stays put while you orbit
@@ -148,7 +149,6 @@ function buildScene3d(list, opts) {
         const dirWorld = (u, v) => [u * cs - v * sn, u * sn + v * cs];
 
         let col = v3Rgb(V3_COLORS[s.type] || '#94a3b8');
-        if (opts.followLayers && isGhost(s)) col = v3Mix(col, V3_GROUND, 0.7);   // lower layers, faint, like Layer View
         const edge = col.map(v => v * V3_EDGE_FACTOR);
 
         // A cylinder with smooth sides, flat ends and outline rings. Its circle is inscribed in two of the part's three ranges
@@ -300,22 +300,21 @@ function buildScene3d(list, opts) {
     if (!isFinite(fx0)) { fx0 = COLS / 2 - 5; fx1 = COLS / 2 + 5; fz0 = ROWS / 2 - 5; fz1 = ROWS / 2 + 5; }
     if (fobRect) { fx0 = Math.min(fx0, fobRect.x); fz0 = Math.min(fz0, fobRect.y); fx1 = Math.max(fx1, fobRect.x + fobRect.w); fz1 = Math.max(fz1, fobRect.y + fobRect.h); }
 
-    // Ground: the base plus a margin, never smaller than 24 x 24 tiles and never outside the grid
+    // Ground: the base plus a margin, never smaller than 24 x 24 tiles and never outside the grid. It fades into the background towards its edges
     let gx0 = minX, gx1 = maxX, gz0 = minZ, gz1 = maxZ;
     if (!isFinite(gx0)) { gx0 = COLS / 2 - 12; gx1 = COLS / 2 + 12; gz0 = ROWS / 2 - 12; gz1 = ROWS / 2 + 12; }
     if (fobRect) { gx0 = Math.min(gx0, fobRect.x); gz0 = Math.min(gz0, fobRect.y); gx1 = Math.max(gx1, fobRect.x + fobRect.w); gz1 = Math.max(gz1, fobRect.y + fobRect.h); }
-    const m = 6;
+    const m = 10;
     gx0 = Math.floor(gx0 - m); gz0 = Math.floor(gz0 - m); gx1 = Math.ceil(gx1 + m); gz1 = Math.ceil(gz1 + m);
     const padTo = (lo, hi, size) => { const need = size - (hi - lo); return need > 0 ? [lo - Math.floor(need / 2), hi + Math.ceil(need / 2)] : [lo, hi]; };
     [gx0, gx1] = padTo(gx0, gx1, 24); [gz0, gz1] = padTo(gz0, gz1, 24);
     gx0 = Math.max(0, gx0); gz0 = Math.max(0, gz0); gx1 = Math.min(COLS, gx1); gz1 = Math.min(ROWS, gz1);
 
+    // The ground is one flat rectangle; its floor, grid and fading rim are all drawn by the ground shader (V3_GROUND_FRAG)
     const ground = [];
-    [[gx0, gz0], [gx0, gz1], [gx1, gz1], [gx0, gz0], [gx1, gz1], [gx1, gz0]].forEach(p => ground.push(p[0], 0, p[1], 0, 1, 0, V3_GROUND[0], V3_GROUND[1], V3_GROUND[2]));
+    [[gx0, gz0], [gx0, gz1], [gx1, gz1], [gx0, gz0], [gx1, gz1], [gx1, gz0]].forEach(p => ground.push(p[0], 0, p[1], 0, 1, 0, 0, 0, 0));
     const gl = [];
     const gline = (a, b, c, y = 0.001) => gl.push(a[0], y, a[1], 0, 0, 0, c[0], c[1], c[2], b[0], y, b[1], 0, 0, 0, c[0], c[1], c[2]);
-    for (let x = gx0; x <= gx1; x++) gline([x, gz0], [x, gz1], x % 5 ? V3_GRID : V3_GRID_MAJOR);
-    for (let z = gz0; z <= gz1; z++) gline([gx0, z], [gx1, z], z % 5 ? V3_GRID : V3_GRID_MAJOR);
     if (fobRect) {
         const r = fobRect, dash = 1;
         const side = (ax, az, bx, bz) => {
@@ -334,7 +333,8 @@ function buildScene3d(list, opts) {
         // what the camera looks at, and how big the base is
         centre: [(fx0 + fx1) / 2, Math.min(maxY, 6) / 2, (fz0 + fz1) / 2],
         radius: Math.max(Math.hypot(fx1 - fx0, fz1 - fz0) / 2, maxY * 0.8, 6) + 3,
-        count: list.length
+        count: list.length,
+        bounds: [gx0, gz0, gx1, gz1]
     };
 }
 
@@ -377,6 +377,42 @@ void main() {
 }`;
 const V3_FRAG = 'precision mediump float; varying vec3 vColor; void main() { gl_FragColor = vec4(vColor, 1.0); }';
 
+// The ground: floor, grid and fading rim in one shader, so the grid is smooth at any angle. Lines drawn as 1 pixel GL lines snap to whole
+// pixel rows, which makes squares at a low angle come out 4, 4, 5, 4, 4, 5 pixels tall; here every line is placed exactly.
+const V3_GROUND_VERT = `
+attribute vec3 aPos;
+uniform mat4 uVP;
+varying vec2 vXZ;
+void main() { vXZ = aPos.xz; gl_Position = uVP * vec4(aPos, 1.0); }`;
+const V3_GROUND_FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 vXZ;
+uniform vec2 uPx;      // how far one screen pixel reaches along the ground: in tiles along x, and along z
+uniform vec4 uBox;     // the ground's edges: x0, z0, x1, z1
+uniform float uFade;   // the rim fades out over this many tiles
+uniform vec3 uGround; uniform vec3 uBg; uniform vec3 uGrid; uniform vec3 uMajor;
+
+// How much of a pixel a 1 pixel wide line covers; lines repeat every 'step' tiles. Cells under 2 pixels wide would only shimmer,
+// so they give way to the average cover.
+float lineCover(float c, float px, float step) {
+    float w = px / step;                                   // cells per pixel
+    float d = abs(fract(c / step - 0.5) - 0.5);            // distance to the nearest line, in cells
+    float cover = 1.0 - clamp(d / w, 0.0, 1.0);
+    return mix(cover, min(w, 1.0), smoothstep(0.3, 0.6, w));
+}
+void main() {
+    float minor = max(lineCover(vXZ.x, uPx.x, 1.0), lineCover(vXZ.y, uPx.y, 1.0));
+    float major = max(lineCover(vXZ.x, uPx.x, 5.0), lineCover(vXZ.y, uPx.y, 5.0));
+    vec3 c = mix(uGround, uGrid, minor);
+    c = mix(c, uMajor, major);
+    float e = min(min(vXZ.x - uBox.x, uBox.z - vXZ.x), min(vXZ.y - uBox.y, uBox.w - vXZ.y));
+    gl_FragColor = vec4(mix(uBg, c, smoothstep(0.0, uFade, e)), 1.0);
+}`;
+
 function v3Compile(gl, type, src) {
     const sh = gl.createShader(type);
     gl.shaderSource(sh, src); gl.compileShader(sh);
@@ -387,12 +423,19 @@ function v3Compile(gl, type, src) {
 function v3Init(canvas) {
     const gl = canvas.getContext('webgl', { antialias: true }) || canvas.getContext('experimental-webgl');
     if (!gl) return false;
-    const prog = gl.createProgram();
-    gl.attachShader(prog, v3Compile(gl, gl.VERTEX_SHADER, V3_VERT));
-    gl.attachShader(prog, v3Compile(gl, gl.FRAGMENT_SHADER, V3_FRAG));
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
-    view3d.gl = gl; view3d.prog = prog;
+    const link = (vs, fs) => {
+        const p = gl.createProgram();
+        gl.attachShader(p, v3Compile(gl, gl.VERTEX_SHADER, vs));
+        gl.attachShader(p, v3Compile(gl, gl.FRAGMENT_SHADER, fs));
+        ['aPos', 'aNormal', 'aColor'].forEach((name, i) => gl.bindAttribLocation(p, i, name));   // the same slots in both programs
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+        return p;
+    };
+    const prog = link(V3_VERT, V3_FRAG), gprog = link(V3_GROUND_VERT, V3_GROUND_FRAG);
+    view3d.gl = gl; view3d.prog = prog; view3d.gprog = gprog;
+    const gu = n => gl.getUniformLocation(gprog, n);
+    view3d.gloc = { vp: gu('uVP'), px: gu('uPx'), box: gu('uBox'), fade: gu('uFade'), ground: gu('uGround'), bg: gu('uBg'), grid: gu('uGrid'), major: gu('uMajor') };
     view3d.loc = {
         pos: gl.getAttribLocation(prog, 'aPos'), normal: gl.getAttribLocation(prog, 'aNormal'), color: gl.getAttribLocation(prog, 'aColor'),
         vp: gl.getUniformLocation(prog, 'uVP'), light: gl.getUniformLocation(prog, 'uLight'), lit: gl.getUniformLocation(prog, 'uLit')
@@ -417,6 +460,15 @@ function v3Draw(key, mode, lit) {
     gl.drawArrays(mode, 0, b.n);
 }
 
+// The ground quad: only its positions are used
+function v3DrawGround() {
+    const gl = view3d.gl, b = view3d.bufs.ground;
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 36, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, b.n);
+}
+
 // The camera: orbit around the target at the current yaw and pitch, orthographic, zoom scales the view size
 function v3Camera(canvas) {
     const yaw = view3d.yaw * Math.PI / 180, pitch = view3d.pitch * Math.PI / 180, D = 2000;
@@ -434,15 +486,26 @@ function v3Render() {
     gl.clearColor(V3_BG[0], V3_BG[1], V3_BG[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
+    const cam = v3Camera(canvas), L = view3d.loc, G = view3d.gloc, vp = new Float32Array(cam.vp);
     gl.useProgram(view3d.prog);
-    const cam = v3Camera(canvas), L = view3d.loc;
-    gl.uniformMatrix4fv(L.vp, false, new Float32Array(cam.vp));
+    gl.uniformMatrix4fv(L.vp, false, vp);
     const l = Math.hypot(...V3_LIGHT);
     gl.uniform3f(L.light, V3_LIGHT[0] / l, V3_LIGHT[1] / l, V3_LIGHT[2] / l);
 
     gl.enable(gl.POLYGON_OFFSET_FILL);
-    gl.polygonOffset(1, 1);                                  // fills sit slightly behind their own outlines and the grid
-    v3Draw('ground', gl.TRIANGLES, 0);
+    gl.polygonOffset(1, 1);                                  // fills sit slightly behind their own outlines
+    // The ground. One screen pixel reaches this far along the ground (the view is orthographic, so it is the same everywhere):
+    // the screen position is a fixed 2 x 2 map of (x, z), and this is its inverse.
+    const ax = cam.vp[0] * 0.5 * canvas.width, az = cam.vp[8] * 0.5 * canvas.width, bx = -cam.vp[1] * 0.5 * canvas.height, bz = -cam.vp[9] * 0.5 * canvas.height;
+    const det = Math.max(Math.abs(ax * bz - az * bx), 1e-6);
+    gl.useProgram(view3d.gprog);
+    gl.uniformMatrix4fv(G.vp, false, vp);
+    gl.uniform2f(G.px, (Math.abs(bz) + Math.abs(az)) / det, (Math.abs(bx) + Math.abs(ax)) / det);
+    gl.uniform4fv(G.box, view3d.scene.bounds);
+    gl.uniform1f(G.fade, V3_GROUND_FADE);
+    gl.uniform3fv(G.ground, V3_GROUND); gl.uniform3fv(G.bg, V3_BG); gl.uniform3fv(G.grid, V3_GRID); gl.uniform3fv(G.major, V3_GRID_MAJOR);
+    v3DrawGround();
+    gl.useProgram(view3d.prog);
     v3Draw('tris', gl.TRIANGLES, 1);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     v3Draw('groundLines', gl.LINES, 0);
@@ -504,16 +567,40 @@ function resetView3d() {
 }
 
 function view3dOptions() {
-    return { followLayers: document.getElementById('v3-layers').checked, fobOutline: document.getElementById('v3-fob').checked };
+    return { fobOutline: document.getElementById('v3-fob').checked };
 }
 
-// Rebuilds the blocks and re-frames them (the orbit angles stay as they are)
-function rebuildScene3d() {
+// One checkbox per layer that has something on it, in one row; with a single layer there is nothing to choose, so no row.
+// A layer the user switched off stays off for as long as it exists.
+const v3HiddenLayers = new Set();
+function syncLayerChecks3d() {
+    const layers = [...new Set(structures.map(layerOfStructure))].sort((a, b) => a - b);
+    [...v3HiddenLayers].forEach(l => { if (!layers.includes(l)) v3HiddenLayers.delete(l); });
+    const row = document.getElementById('v3-layer-row');
+    row.textContent = '';
+    row.style.display = layers.length > 1 ? 'flex' : 'none';
+    if (layers.length < 2) return;
+    layers.forEach(l => {
+        const label = document.createElement('label');
+        label.className = 'check-row';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = !v3HiddenLayers.has(l);
+        box.onchange = () => { if (box.checked) v3HiddenLayers.delete(l); else v3HiddenLayers.add(l); rebuildScene3d(); };
+        label.append(box, ' Layer ' + l);
+        row.appendChild(label);
+    });
+}
+
+// Rebuilds the blocks. The camera stays where it is, so switching a layer or the FOB outline doesn't throw the view away;
+// only opening the preview (opening = true) re-reads which layers exist and frames the whole base.
+function rebuildScene3d(opening = false) {
+    if (opening) syncLayerChecks3d();
     const opts = view3dOptions();
-    const list = structures.filter(s => !opts.followLayers || isVisible(s));
+    const list = structures.filter(s => !v3HiddenLayers.has(layerOfStructure(s)));
     view3d.scene = buildScene3d(list, opts);
     ['tris', 'ground', 'groundLines', 'lines'].forEach(k => v3Upload(k, view3d.scene[k]));
-    v3Fit();
+    if (opening) v3Fit();
     v3Request();
 }
 
@@ -535,7 +622,7 @@ function openView3d() {
     }
     document.getElementById('view3dModal').style.display = 'flex';
     v3Resize();
-    rebuildScene3d();
+    rebuildScene3d(true);
 }
 
 function closeView3d() {
