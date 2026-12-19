@@ -150,6 +150,11 @@ window.onload = () => {
     renderUI();
     renderLayerButtons();
     loadSavedLayout();
+    loadGhostLower();
+    loadPrefabs();
+    renderPrefabs();
+    setupPrefabDrop();
+    setupSidebarScrollbars();
     updateStats();
     // Initialize with default tool (Forward Base)
     selectTool(BUILDING_TYPES.FOB_CENTER, document.querySelector('[data-id="FOB_CENTER"]'));
@@ -419,15 +424,52 @@ function coversRect(f, rects, buffer = 0) {
 //     equal-height structures that carries the ENTIRE footprint, every one of them
 //     canBeOverlapped, and the building itself must be canOverlap (Stack Mode on).
 //     With Stack Mode off nothing can be stacked.
+// While a block is being tried out, the structures near a rectangle come from a grid index instead of a scan of every
+// structure (the block can be hundreds of pieces; scanning everything for each of them is what made the preview slow).
+// Outside a trial blockIndex is null and this is simply the whole list.
+let blockIndex = null;   // { size, cells } over `structures`, rebuilt by tryGroupPlacement after the block has moved
+const BLOCK_INDEX_CELL = 8;
+function buildBlockIndex(list) {
+    const cells = new Map(), S = BLOCK_INDEX_CELL;
+    for (const st of list) {
+        const b = getStructureBounds(st);
+        const cx1 = Math.floor((b.x + b.w) / S), cy1 = Math.floor((b.y + b.h) / S);
+        for (let cx = Math.floor(b.x / S); cx <= cx1; cx++) {
+            for (let cy = Math.floor(b.y / S); cy <= cy1; cy++) {
+                const key = (cx + 64) * 4096 + (cy + 64);
+                const cell = cells.get(key);
+                if (cell) cell.push(st); else cells.set(key, [st]);
+            }
+        }
+    }
+    return { size: S, cells: cells };
+}
+function structuresNear(rect) {
+    return blockIndex ? queryIndex(blockIndex, rect) : structures;
+}
+function queryIndex(index, rect) {
+    const S = index.size, seen = new Set(), out = [];
+    const cx1 = Math.floor((rect.x + rect.w) / S), cy1 = Math.floor((rect.y + rect.h) / S);
+    for (let cx = Math.floor(rect.x / S); cx <= cx1; cx++) {
+        for (let cy = Math.floor(rect.y / S); cy <= cy1; cy++) {
+            const cell = index.cells.get((cx + 64) * 4096 + (cy + 64));
+            if (!cell) continue;
+            for (const st of cell) if (!seen.has(st)) { seen.add(st); out.push(st); }
+        }
+    }
+    return out;
+}
+
 function placementSupport(x, y, w, h, type, skip = null) {
     if (x < 0 || y < 0 || x + w > COLS || y + h > ROWS) return { ok: false, z: 0 };
     const def = BUILDABLES[type];
     const buffer = snapMode ? 0 : 0.2;
     const F = { x: x, y: y, w: w, h: h };
-    const isSkipped = s => skip && (Array.isArray(skip) ? skip.includes(s) : s === skip);
+    const skipSet = skip instanceof Set ? skip : Array.isArray(skip) ? new Set(skip) : null;   // a Set: a group of 200 would otherwise be searched for every structure
+    const isSkipped = s => skipSet ? skipSet.has(s) : s === skip;
     const fits = z => ({ ok: z + heightOf(type) <= MAX_HEIGHT + Z_EPS, z: z });
 
-    const touching = structures.filter(s => !isSkipped(s) && rectsIntersect(F, getStructureBounds(s), buffer));
+    const touching = structuresNear(F).filter(s => !isSkipped(s) && rectsIntersect(F, getStructureBounds(s), buffer));
     if (touching.length === 0) return fits(0);
 
     const surface = Math.max(...touching.map(topOf));
@@ -447,7 +489,7 @@ function restingGeometry(st) {
     const buffer = snapMode ? 0 : 0.2;
     const z = st.z || 0, top = topOf(st);
     if (z < -Z_EPS || top > MAX_HEIGHT + Z_EPS) return false;
-    const others = structures.filter(o => o !== st && rectsIntersect(b, getStructureBounds(o), buffer));
+    const others = structuresNear(b).filter(o => o !== st && rectsIntersect(b, getStructureBounds(o), buffer));
     for (const o of others) {
         if (topOf(o) > z + Z_EPS && (o.z || 0) < top - Z_EPS) {
             return false;
@@ -479,9 +521,13 @@ function restoreOrigins(origins) {
 
 function carriedFlags(group) {
     const buffer = snapMode ? 0 : 0.2;
+    let index = null;   // built only if something in the group is raised
     return group.map(st => {
-        const b = getStructureBounds(st), z = st.z || 0;
-        return z > Z_EPS && group.some(o => o !== st && topOf(o) <= z + Z_EPS &&
+        const z = st.z || 0;
+        if (!(z > Z_EPS)) return false;
+        const b = getStructureBounds(st);
+        if (!index) index = buildBlockIndex(group);
+        return queryIndex(index, b).some(o => o !== st && topOf(o) <= z + Z_EPS &&
             rectsIntersect(b, getStructureBounds(o), buffer));
     });
 }
@@ -491,12 +537,16 @@ function carriedFlags(group) {
 function tryGroupPlacement(origins, carried, ddx, ddy) {
     const group = origins.map(o => o.st);
     origins.forEach(o => { o.st.x = o.x + ddx; o.st.y = o.y + ddy; o.st.z = o.z; });
+    if (blockIndex) blockIndex = buildBlockIndex(structures);   // the block has moved: index it where it is now
 
     let delta = null;
+    const groupSet = new Set(group);   // made once; every member's check skips the whole group
     for (let i = 0; i < origins.length; i++) {
         if (carried[i]) continue;
         const b = getStructureBounds(origins[i].st);
-        const sup = placementSupport(b.x, b.y, b.w, b.h, origins[i].st.type, group.concat(origins[i].above || []));
+        const above = origins[i].above;
+        const skip = above && above.length ? new Set([...groupSet, ...above]) : groupSet;
+        const sup = placementSupport(b.x, b.y, b.w, b.h, origins[i].st.type, skip);
         if (!sup.ok) return false;
         const d = sup.z - origins[i].z;
         if (delta === null) delta = d;
@@ -505,6 +555,38 @@ function tryGroupPlacement(origins, carried, ddx, ddy) {
     if (delta === null) delta = 0;
     origins.forEach(o => { o.st.z = o.z + delta; });
     return group.every(restingGeometry);
+}
+
+// Puts a block at its origins + (ddx, ddy) and checks it against the map's structures only (`structures` must not hold
+// the block itself). Pieces that rest on the ground or on the map each have to be placeable, and all of them have to come
+// to rest at the same height change; the first piece that cannot be placed blocks the whole block. Pieces that rest on
+// other pieces of the block follow, and only have to stay clear of the map. Leaves the block in its tentative position.
+function tryAimedPlacement(origins, carried, ddx, ddy) {
+    origins.forEach(o => { o.st.x = o.x + ddx; o.st.y = o.y + ddy; o.st.z = o.z; });
+    let delta = null;
+    for (let i = 0; i < origins.length; i++) {
+        if (carried[i]) continue;
+        const st = origins[i].st, b = getStructureBounds(st);
+        const sup = placementSupport(b.x, b.y, b.w, b.h, st.type);
+        if (!sup.ok) return false;
+        const d = sup.z - origins[i].z;
+        if (delta === null) delta = d;
+        else if (Math.abs(delta - d) > Z_EPS) return false;   // members would end up on different levels
+    }
+    if (delta === null) delta = 0;
+    origins.forEach(o => { o.st.z = o.z + delta; });
+    const buffer = snapMode ? 0 : 0.2;
+    for (let i = 0; i < origins.length; i++) {
+        if (!carried[i]) continue;
+        const st = origins[i].st, b = getStructureBounds(st);
+        if (b.x < 0 || b.y < 0 || b.x + b.w > COLS || b.y + b.h > ROWS) return false;
+        const z = st.z || 0, top = topOf(st);
+        if (top > MAX_HEIGHT + Z_EPS) return false;
+        for (const o of structuresNear(b)) {
+            if (rectsIntersect(b, getStructureBounds(o), buffer) && topOf(o) > z + Z_EPS && (o.z || 0) < top - Z_EPS) return false;
+        }
+    }
+    return true;
 }
 
 // ---- Rotating a group ----
@@ -576,9 +658,10 @@ function settleStructures() {
 
 // ---- Layer view (the buttons at the bottom right) ----
 function layersInUse() {
-    let maxTop = 0;
-    structures.forEach(s => { maxTop = Math.max(maxTop, topOf(s)); });
-    return Math.max(1, Math.min(MAX_LAYERS, Math.ceil(maxTop / LAYER_HEIGHT - 1e-9)));
+    // a layer is in use when something is placed on it (its underside is in that layer), not when something tall merely reaches into it
+    let top = 1;
+    structures.forEach(s => { top = Math.max(top, layerOfStructure(s)); });
+    return Math.min(MAX_LAYERS, top);
 }
 
 let lastLayerUiKey = '';
@@ -608,16 +691,27 @@ function setViewLayer(k) {
     draw();
 }
 
-// Layer View: when on, only the selected layer's objects are shown (off by default)
+// Layer View: shows the layers below the selected one faintly (on by default; the choice is remembered)
+const GHOST_STORAGE_KEY = 'wardogs-fob-designer-lower-layers-v1';
 function toggleGhostLower() {
+    if (!layerViewOnly) return;   // the button only works while Layer View is on
     ghostLower = !ghostLower;
-    document.getElementById('btn-ghost-lower').classList.toggle('active', ghostLower);
+    try { localStorage.setItem(GHOST_STORAGE_KEY, ghostLower ? 'on' : 'off'); } catch (e) { console.error("toggleGhostLower: Storage blocked", e); }
+    syncGhostToggle();
     draw();
 }
 
+function loadGhostLower() {
+    try { ghostLower = localStorage.getItem(GHOST_STORAGE_KEY) !== 'off'; } catch (e) { ghostLower = true; }   // on unless the user switched it off
+    syncGhostToggle();
+}
+
+// The button shows the saved choice, and can only be pressed while Layer View is on
 function syncGhostToggle() {
     const b = document.getElementById('btn-ghost-lower');
-    if (b) b.classList.toggle('inactive', !layerViewOnly);
+    if (!b) return;
+    b.classList.toggle('active', ghostLower);
+    b.disabled = !layerViewOnly;
 }
 
 function toggleLayerView() {
@@ -677,8 +771,12 @@ let lastPlacedX = null, lastPlacedY = null;
                 
             
 
+// Only one FOB per base: no second one can be placed or pasted while one is standing
+function fobCount(list = structures) { return list.filter(s => s.type === BUILDING_TYPES.FOB_CENTER).length; }
+function fobBlocked(type) { return type === BUILDING_TYPES.FOB_CENTER && fobCount() > 0; }
+
 function placeAt(gridX, gridY) {
-    if (!BUILDABLES[currentTool]) return false;
+    if (!BUILDABLES[currentTool] || fobBlocked(currentTool)) return false;
     let placeX = snapMode ? Math.floor(gridX) : gridX;
     let placeY = snapMode ? Math.floor(gridY) : gridY;
     let tempObj = { type: currentTool, rotation: currentRotation, x: placeX, y: placeY };
@@ -766,6 +864,7 @@ function paintTo(gx, gy) {
 }
 
 function selectTool(id, element) {
+    clearArmedPrefab();
     currentTool = id;
     lastTool = id;
     currentMode = 'paint';   // picking a building from the sidebar always switches to Paint mode
@@ -781,6 +880,7 @@ function selectTool(id, element) {
 }
 
 function setMode(mode, element) {
+    clearArmedPrefab();
     currentMode = mode;
     selectedStructures = [];
 
@@ -899,42 +999,89 @@ function copySelection() {
     return true;
 }
 
+// Offsets to try around the aimed spot, nearest first
+const NEAREST_RADIUS = 10;
+const NEAREST_OFFSETS = (() => {
+    const R = NEAREST_RADIUS, list = [[0, 0]];
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (dx || dy) list.push([dx, dy]);
+    return list.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+})();
+
+// Tries to put a block of items ({ x0, y0, w, h, items }) on the map with its top-left corner at (aimX, aimY).
+// The block follows the normal stacking rules as a rigid group. With `nearest` it may move to the closest valid
+// spot, otherwise only the aimed spot counts. With `keep` the new structures stay on the map when they fit;
+// otherwise they are taken off again (a trial run, used for the placement preview).
+// Returns { ok, news }: the new structures (in their final or, when not ok, tentative position).
+function placeBlock(block, aimX, aimY, nearest, keep, dropFob) {
+    // with dropFob a FOB in the block is left out while one already stands (what stood on it comes down)
+    if (dropFob && fobCount() > 0 && fobCount(block.items) > 0) block = block.withoutFob || (block.withoutFob = withoutFob(block));
+    const news = block.items.map(it => {
+        const st = { x: it.x, y: it.y, z: it.z, type: it.type, rotation: it.rotation };
+        if (it.auto) st.auto = true;
+        return st;
+    });
+    if (fobCount(block.items) + fobCount() > 1) return { ok: false, news: news };   // only one FOB per base
+    const origins = news.map(st => ({ st: st, x: st.x, y: st.y, z: st.z, above: [] }));
+    // which pieces rest on others of the block depends only on the block itself, not on where it is put: once per block
+    if (!block.carriedFor || block.carriedFor.snap !== snapMode) block.carriedFor = { snap: snapMode, flags: carriedFlags(news) };
+    const carried = block.carriedFor.flags;
+    const baseDx = (snapMode ? Math.round(aimX) : aimX) - block.x0;
+    const baseDy = (snapMode ? Math.round(aimY) : aimY) - block.y0;
+
+    // Only structures near the block can touch it, so the checks run against those and the block itself, not the whole map.
+    // The margin covers the search for the nearest free spot (up to NEAREST_RADIUS tiles away) and the touch tolerance.
+    const margin = (nearest ? NEAREST_RADIUS : 0) + 2;
+    const rx0 = baseDx + block.x0 - margin, ry0 = baseDy + block.y0 - margin;
+    const region = { x: rx0, y: ry0, w: block.w + 2 * margin, h: block.h + 2 * margin };
+    const everything = structures;
+    const nearby = everything.filter(o => rectsIntersect(region, getStructureBounds(o), 0));
+
+    let ok = false;
+    try {
+        if (nearest) {
+            // paste: the block may move to the closest valid spot, so it is checked as a group among the map's structures
+            structures = nearby.concat(news);
+            blockIndex = { size: BLOCK_INDEX_CELL, cells: new Map() };
+            for (const [dx, dy] of NEAREST_OFFSETS) {
+                if (tryGroupPlacement(origins, carried, baseDx + dx, baseDy + dy) && news.every(isVisible)) { ok = true; break; }
+            }
+        } else {
+            // the aimed spot only: the block is blocked as soon as one piece cannot be placed
+            structures = nearby;
+            blockIndex = buildBlockIndex(nearby);
+            ok = tryAimedPlacement(origins, carried, baseDx, baseDy) && news.every(isVisible);
+        }
+    } finally {
+        structures = everything;
+        blockIndex = null;
+    }
+    if (ok && keep) structures.push(...news);   // nowhere to put it (or only a trial): the map stays as it was
+    return { ok: ok, news: news };
+}
+
+// The block without its FOB; whatever stood on the FOB settles, as when a FOB is demolished
+function withoutFob(block) {
+    const items = block.items.filter(it => it.type !== BUILDING_TYPES.FOB_CENTER).map(it => Object.assign({}, it));
+    const previous = structures;
+    structures = items;
+    try { settleStructures(); } finally { structures = previous; }
+    return Object.assign({}, block, { items: items });
+}
+
 // Pastes at the mouse cursor (or beside the original if the cursor is off the canvas).
 // The pasted block follows the normal stacking rules, as a rigid group; if the spot is not
 // valid it is moved to the nearest spot that is. Returns true if something was pasted.
 function pasteClipboard() {
     if (!clipboard || !clipboard.items.length) return false;
-    const news = clipboard.items.map(it => {
-        const st = { x: it.x, y: it.y, z: it.z, type: it.type, rotation: it.rotation };
-        if (it.auto) st.auto = true;
-        return st;
-    });
-    structures.push(...news);
-    const origins = news.map(st => ({ st: st, x: st.x, y: st.y, z: st.z, above: [] }));
-    const carried = carriedFlags(news);
-
     const aimX = isMouseOverCanvas ? mouseCanvasX - clipboard.w / 2 : clipboard.x0 + 2;
     const aimY = isMouseOverCanvas ? mouseCanvasY - clipboard.h / 2 : clipboard.y0 + 2;
-    const baseDx = (snapMode ? Math.round(aimX) : aimX) - clipboard.x0;
-    const baseDy = (snapMode ? Math.round(aimY) : aimY) - clipboard.y0;
-
-    // candidate offsets: the aimed spot first, then rings of spots around it, nearest first
-    const R = 10, cands = [[0, 0]];
-    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (dx || dy) cands.push([dx, dy]);
-    cands.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
-
-    for (const [dx, dy] of cands) {
-        if (tryGroupPlacement(origins, carried, baseDx + dx, baseDy + dy) && news.every(isVisible)) {
-            selectedStructures = news;   // the pasted objects become the selection (the old one is cleared)
-            if (news.length === 1) currentRotation = news[0].rotation || 0;
-            updateStats();
-            draw();
-            return true;
-        }
-    }
-    structures = structures.filter(st => !news.includes(st));   // nowhere to put it: leave everything as it was
+    const r = placeBlock(clipboard, aimX, aimY, true, true, true);   // a copied FOB is left out while one already stands; the rest is pasted
+    if (!r.ok || !r.news.length) { draw(); return false; }   // (nothing left to paste when the selection was only the FOB)
+    selectedStructures = r.news;   // the pasted objects become the selection (the old one is cleared)
+    if (r.news.length === 1) currentRotation = r.news[0].rotation || 0;
+    updateStats();
     draw();
-    return false;
+    return true;
 }
 
 // ---- Camera keys: W A S D move the view up, left, down and right while held ----
@@ -1056,7 +1203,12 @@ window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
     if (tag === 'TEXTAREA' || tag === 'INPUT' || anyModalOpen()) return;   // don't act while typing (e.g. blueprint box) or behind a window
 
-    if ((e.key === 'r' || e.key === 'R') && selectedStructures.length > 1) {
+    if (armedPrefab && (e.key === 'r' || e.key === 'R')) {
+        rotateArmedBlock();   // turns the prefab in hand
+        draw();
+    } else if (armedPrefab && e.key === 'Escape') {
+        setMode('select', document.getElementById('mode-select'));
+    } else if ((e.key === 'r' || e.key === 'R') && selectedStructures.length > 1) {
         rotateSelectionGroup();   // several selected: turn them together around their common centre
         draw();
     } else if (e.key === 'r' || e.key === 'R') {
@@ -1129,6 +1281,11 @@ function setupListeners () {
 
         if (e.button === 2) {
             e.preventDefault();
+            if (armedPrefab) {   // the right button puts the prefab away
+                setMode('select', document.getElementById('mode-select'));
+                draw();
+                return;
+            }
             if (currentMode === 'paint') {
                 // In Paint mode the right button demolishes, just like left-drag in Demolish mode
                 // (Shift+right-drag pans instead)
@@ -1193,6 +1350,9 @@ function setupListeners () {
                         marqueeScreenY = e.clientY;
                     }
                 }
+            } else if (armedPrefab && !e.shiftKey) {
+                selectedStructures = [];
+                if (placeArmedPrefab()) draw();
             } else if (currentTool !== null && !e.shiftKey && (currentMode === 'build' || currentMode === 'paint')) {
                 selectedStructures = [];
                 if (currentMode === 'paint') {
@@ -1372,8 +1532,6 @@ window.addEventListener('mouseup', (e) => {
     commitAction();
 });
 
-function zoomIn() { scale = Math.min(3.0, scale * 1.2); draw(); }
-function zoomOut() { scale = Math.max(0.2, scale / 1.2); draw(); }
 function resetView() {
     scale = 0.5;
     panX = (canvas.width - COLS * GRID_SIZE * scale) / 2;
@@ -1847,9 +2005,19 @@ function drawStructure(s, alpha = 1.0) {
 // These change on every mouse move, while the buildings underneath do not. They live on a second transparent canvas on
 // top, so a mouse move repaints only this small layer and the buildings are left alone.
 let overlayCanvas = null, octx = null;
+let lastOverlaySignature = null;
 function drawOverlay() {
     const target = octx || ctx;                      // without an overlay canvas, draw on top of the main one as before
     if (!target) return;
+    // With a prefab in hand the overlay is just the ghost. If nothing that shows in it has changed since it was last painted
+    // (the mouse only moved within a tile), leave it as it is.
+    if (octx && armedBlock && isMouseOverCanvas && !selectedStructures.length) {
+        const signature = [previewArmedBlock().key, panX, panY, scale, overlayCanvas.width, overlayCanvas.height, totalHeightTags].join('|');
+        if (signature === lastOverlaySignature) return;
+        lastOverlaySignature = signature;
+    } else {
+        lastOverlaySignature = null;
+    }
     if (octx) octx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
     const mainCtx = ctx;
     ctx = target;                                    // drawStructure and the helpers below draw on the global ctx
@@ -1881,13 +2049,35 @@ function drawOverlay() {
                     const sup = placementSupport(b.x, b.y, b.w, b.h, currentTool);
                     tempObj.z = sup.ok ? sup.z : 0;
                     drawStructure(tempObj, 0.5);
-                    if (!sup.ok || !isZVisible(sup.z)) {
+                    if (!sup.ok || !isZVisible(sup.z) || fobBlocked(currentTool)) {
                         // red outline: it cannot be placed here
                         ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
                         ctx.lineWidth = 2;
                         ctx.strokeRect(b.x * GRID_SIZE, b.y * GRID_SIZE, b.w * GRID_SIZE, b.h * GRID_SIZE);
                     }
                 }
+            }
+        }
+
+        // the armed prefab follows the cursor as a translucent copy; red when it cannot go here
+        if (isMouseOverCanvas && armedBlock) {
+            const r = previewArmedBlock();
+            const vx0 = -panX / scale / GRID_SIZE - 2, vx1 = (overlayCanvas ? overlayCanvas.width - panX : canvas.width - panX) / scale / GRID_SIZE + 2;
+            const vy0 = -panY / scale / GRID_SIZE - 2, vy1 = (overlayCanvas ? overlayCanvas.height - panY : canvas.height - panY) / scale / GRID_SIZE + 2;
+            r.sorted.forEach(st => {
+                const b = getStructureBounds(st);
+                if (b.x + b.w < vx0 || b.x > vx1 || b.y + b.h < vy0 || b.y > vy1) return;   // off screen
+                drawStructure(st, 0.5);
+            });
+            if (!r.ok) {
+                let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+                r.news.forEach(st => {
+                    const b = getStructureBounds(st);
+                    x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
+                });
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(x0 * GRID_SIZE, y0 * GRID_SIZE, (x1 - x0) * GRID_SIZE, (y1 - y0) * GRID_SIZE);
             }
         }
 
@@ -2463,15 +2653,42 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && document.getElementById('imageModal').style.display === 'flex') closeImageModal();
 });
 
+// ---- Confirmation window (in place of the browser's own pop-up) ----
+let confirmAction = null;
+
+function askConfirm(title, text, okLabel, onConfirm) {
+    document.getElementById('confirm-title').textContent = title;
+    document.getElementById('confirm-text').textContent = text;
+    document.getElementById('confirm-ok').textContent = okLabel;
+    confirmAction = onConfirm;
+    document.getElementById('confirmModal').style.display = 'flex';
+    document.getElementById('confirm-cancel').focus();   // Enter or Space cancels unless the person chooses to go ahead
+}
+
+function closeConfirm() {
+    document.getElementById('confirmModal').style.display = 'none';
+    confirmAction = null;
+}
+
+function acceptConfirm() {
+    const action = confirmAction;
+    closeConfirm();
+    if (action) action();
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.getElementById('confirmModal').style.display === 'flex') closeConfirm();
+});
+
 function clearGrid() {
-    if (confirm("Are you sure you want to clear your FOB layout?")) {
+    askConfirm('Clear all layout?', 'This removes every structure from your FOB layout. You can still undo it with Ctrl+Z.', 'Clear All Layout', () => {
         beginAction();
         structures = [];
         selectedStructures = [];
         updateStats();
         draw();
         commitAction();
-    }
+    });
 }
 
 function openExportModal() {
@@ -2517,14 +2734,18 @@ function loadBlueprintText(text) {
         if (!list) { alert('Invalid blueprint format.'); return false; }
         // Keep only entries the designer knows how to place and draw
         const valid = list.filter(o => o && BUILDABLES[o.type] && Number.isFinite(o.x) && Number.isFinite(o.y));
+        const kept = keepFirstFob(valid);
+        const droppedFobs = valid.length - kept.length;
         beginAction();
         if (!Array.isArray(parsed)) setBlueprintName(parsed.name);
-        structures = withHeights(valid);
+        structures = withHeights(kept);
+        if (droppedFobs) settleStructures();   // whatever stood on a removed FOB comes down, as when it is demolished
         selectedStructures = [];
         updateStats();
         draw();
         commitAction();
         closeExportModal();
+        if (droppedFobs) alert('This blueprint had ' + (droppedFobs + 1) + ' FOBs. Only the first one was kept.');
         return true;
     } catch (e) {
         alert('Error parsing JSON blueprint code.');
@@ -2573,4 +2794,520 @@ function onBlueprintFileChosen(input) {
     reader.onload = () => loadBlueprintText(String(reader.result));
     reader.onerror = () => alert('Could not read that file.');
     reader.readAsText(file);
+}
+
+// ---------------------------------------------------------------------------
+// Only one FOB per base, also on import: of several FOBs in a blueprint just the first one is kept
+// ---------------------------------------------------------------------------
+function keepFirstFob(list) {
+    let seen = false;
+    return list.filter(s => {
+        if (s.type !== BUILDING_TYPES.FOB_CENTER) return true;
+        if (seen) return false;
+        seen = true;
+        return true;
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Sidebar tabs: Buildings | Prefabs
+// ---------------------------------------------------------------------------
+function showSidebarTab(name) {
+    const prefabsTab = name === 'prefabs';
+    document.getElementById('buildables').hidden = prefabsTab;
+    document.getElementById('prefabs').hidden = !prefabsTab;
+    document.getElementById('tab-buildings').classList.toggle('active', !prefabsTab);
+    document.getElementById('tab-prefabs').classList.toggle('active', prefabsTab);
+    document.getElementById('tab-buildings').setAttribute('aria-selected', String(!prefabsTab));
+    document.getElementById('tab-prefabs').setAttribute('aria-selected', String(prefabsTab));
+}
+
+// ---------------------------------------------------------------------------
+// Prefabs: imported blueprints that can be placed as a block, over and over.
+//   A prefab is { id, name, items: [{ type, rotation, x, y, z, auto }], w, h } with the items measured from the
+//   prefab's own top-left corner. Clicking one puts it "in hand": a translucent copy follows the cursor (R turns it,
+//   Esc or the right button puts it away) and a click on the map places it with the normal stacking rules.
+// ---------------------------------------------------------------------------
+const PREFAB_STORAGE_KEY = 'wardogs-fob-designer-prefabs-v1';
+const PREFAB_MAX_COUNT = 200;
+const PREFAB_MAX_ITEMS = 5000;
+let prefabs = [];
+let armedPrefab = null;   // the prefab in hand
+let armedBlock = null;    // its working copy, turned with R: { x0: 0, y0: 0, w, h, items }
+
+function savePrefabs() {
+    try { localStorage.setItem(PREFAB_STORAGE_KEY, JSON.stringify(prefabs)); return true; }
+    catch (e) { console.error("savePrefabs: Storage blocked or full", e); return false; }
+}
+
+function loadPrefabs() {
+    try {
+        const raw = localStorage.getItem(PREFAB_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        prefabs = (Array.isArray(parsed) ? parsed : []).filter(p => p && typeof p.id === 'string' && Array.isArray(p.items) && p.items.length &&
+            p.items.every(it => it && BUILDABLES[it.type] && Number.isFinite(it.x) && Number.isFinite(it.y)) &&
+            Number.isFinite(p.w) && Number.isFinite(p.h)).slice(0, PREFAB_MAX_COUNT);
+    } catch (e) { console.warn("loadPrefabs: Missing or broken save: start empty", e); prefabs = []; }
+}
+
+// Turns blueprint JSON text into a prefab. Returns { prefab, droppedFobs } or { error }.
+function prefabFromBlueprintText(text, fallbackName) {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (e) { return { error: 'not valid JSON' }; }
+    const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.structures) ? parsed.structures : null);
+    if (!list) return { error: 'not a blueprint' };
+    const valid = list.filter(o => o && BUILDABLES[o.type] && Number.isFinite(o.x) && Number.isFinite(o.y));
+    if (!valid.length) return { error: 'no structures in it' };
+    if (valid.length > PREFAB_MAX_ITEMS) return { error: 'too many structures' };
+    const kept = keepFirstFob(valid);
+    const droppedFobs = valid.length - kept.length;
+
+    // work on copies; the layers of old blueprints without heights are rebuilt, and what stood on a removed FOB comes down
+    let items = kept.map(o => ({ type: o.type, rotation: Number.isFinite(o.rotation) ? o.rotation : 0, x: o.x, y: o.y, z: Number.isFinite(o.z) ? o.z : undefined, auto: !!o.auto }));
+    items = withHeights(items);
+    if (droppedFobs) {
+        const previous = structures;
+        structures = items;
+        try { settleStructures(); } finally { structures = previous; }
+    }
+    items.forEach(it => { it.auto = it.auto && isFreeTopping(it, items); });
+
+    // measure from the block's own corner (a whole tile, so grid-aligned items stay on the grid)
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    items.forEach(it => {
+        const b = getStructureBounds(it);
+        x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
+    });
+    x0 = Math.floor(x0 + 1e-6); y0 = Math.floor(y0 + 1e-6);
+    const round = v => Math.round(v * 1000) / 1000;
+    items = items.map(it => {
+        const o = { type: it.type, rotation: it.rotation, x: round(it.x - x0), y: round(it.y - y0), z: round(it.z || 0) };
+        if (it.auto) o.auto = true;
+        return o;
+    });
+    const named = !Array.isArray(parsed) && typeof parsed.name === 'string' && parsed.name.trim();
+    const name = (named ? parsed.name.trim() : (fallbackName || 'Prefab')).slice(0, 40);
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    return { prefab: { id: id, name: name, items: items, w: round(x1 - x0), h: round(y1 - y0) }, droppedFobs: droppedFobs };
+}
+
+// ---- The list in the Prefabs tab ----
+function setPrefabStatus(text, isError) {
+    ['prefab-status', 'prefab-io-status'].forEach(id => {   // under the list, and in the Import / Export window
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = text || '';
+        el.classList.toggle('error', !!isError);
+    });
+}
+
+function renderPrefabs() {
+    const list = document.getElementById('prefab-list');
+    if (!list) return;
+    list.textContent = '';
+    if (!prefabs.length) {
+        const empty = document.createElement('div');
+        empty.className = 'prefab-empty';
+        empty.textContent = 'No prefabs yet. Use Import / Export Prefab to load blueprint .json files, or a .zip with several of them, to place whole blocks of a base in one click.';
+        list.appendChild(empty);
+        return;
+    }
+    prefabs.forEach(p => {
+        const row = document.createElement('div');
+        row.className = 'prefab-item' + (armedPrefab && armedPrefab.id === p.id ? ' active' : '');
+        row.dataset.id = p.id;
+        const main = document.createElement('button');
+        main.type = 'button';
+        main.className = 'prefab-main';
+        main.title = 'Click to pick it up, then click the map to place it';
+        main.onclick = () => armPrefab(p.id);
+        const name = document.createElement('span');
+        name.className = 'tool-name';
+        name.textContent = p.name;
+        const meta = document.createElement('span');
+        meta.className = 'tool-cost';
+        const hasFob = fobCount(p.items) > 0;
+        meta.textContent = p.items.length + (p.items.length === 1 ? ' structure' : ' structures') + ' · ' + Math.round(p.w * 100) / 100 + '×' + Math.round(p.h * 100) / 100 + (hasFob ? ' · FOB' : '');
+        main.appendChild(name);
+        main.appendChild(meta);
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'prefab-del';
+        del.title = 'Remove this prefab from the list';
+        del.setAttribute('aria-label', 'Remove prefab ' + p.name);
+        del.textContent = '✕';
+        del.onclick = () => deletePrefab(p.id);
+        row.appendChild(main);
+        row.appendChild(del);
+        list.appendChild(row);
+    });
+}
+
+function deletePrefab(id) {
+    if (armedPrefab && armedPrefab.id === id) setMode('select', document.getElementById('mode-select'));
+    prefabs = prefabs.filter(p => p.id !== id);
+    savePrefabs();
+    renderPrefabs();
+}
+
+// ---- Saving the current selection as a prefab ----
+let pendingPrefab = null;   // the selection as it was when the naming window opened
+
+function openPrefabNameModal() {
+    if (!selectedStructures.length) {
+        setPrefabStatus('Select something on the map first (Select mode, drag a box), then save it as a prefab.', true);
+        return;
+    }
+    if (prefabs.length >= PREFAB_MAX_COUNT) { setPrefabStatus('The prefab list is full.', true); return; }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    selectedStructures.forEach(st => {
+        const b = getStructureBounds(st);
+        x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
+    });
+    x0 = Math.floor(x0 + 1e-6); y0 = Math.floor(y0 + 1e-6);   // a whole tile, so grid-aligned items stay on the grid
+    const round = v => Math.round(v * 1000) / 1000;
+    pendingPrefab = {
+        w: round(x1 - x0), h: round(y1 - y0),
+        items: selectedStructures.map(st => {
+            const it = { type: st.type, rotation: st.rotation || 0, x: round(st.x - x0), y: round(st.y - y0), z: round(st.z || 0) };
+            if (st.auto && isFreeTopping(st, selectedStructures)) it.auto = true;   // a roof hesco stays free only with its building
+            return it;
+        }),
+    };
+    const n = pendingPrefab.items.length;
+    document.getElementById('prefab-name-info').textContent = n + (n === 1 ? ' structure' : ' structures') + ' · ' + pendingPrefab.w + '×' + pendingPrefab.h;
+    document.getElementById('prefab-name-error').textContent = '';
+    const input = document.getElementById('prefab-name-input');
+    input.value = 'Prefab ' + (prefabs.length + 1);
+    document.getElementById('prefabNameModal').style.display = 'flex';
+    input.focus();
+    input.select();
+}
+
+function closePrefabNameModal() {
+    document.getElementById('prefabNameModal').style.display = 'none';
+    pendingPrefab = null;
+}
+
+function savePrefabFromSelection() {
+    if (!pendingPrefab) return;
+    const input = document.getElementById('prefab-name-input');
+    const name = input.value.trim().slice(0, 40);
+    if (!name) {
+        document.getElementById('prefab-name-error').textContent = 'Give the prefab a name.';
+        input.focus();
+        return;
+    }
+    const prefab = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), name: name, items: pendingPrefab.items, w: pendingPrefab.w, h: pendingPrefab.h };
+    closePrefabNameModal();
+    prefabs.push(prefab);
+    const saved = savePrefabs();
+    renderPrefabs();
+    setPrefabStatus(saved ? 'Saved prefab "' + name + '".' : 'Added "' + name + '", but it could not be saved in this browser, so it will be gone after a reload.', !saved);
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.getElementById('prefabNameModal').style.display === 'flex') closePrefabNameModal();
+});
+
+// ---- Prefab in hand ----
+let blockSerial = 0;   // tells one version of the prefab in hand (turned or not) from another
+function cloneBlock(p) {
+    return { uid: ++blockSerial, x0: 0, y0: 0, w: p.w, h: p.h, items: p.items.map(it => Object.assign({}, it)) };
+}
+
+function armPrefab(id) {
+    const p = prefabs.find(q => q.id === id);
+    if (!p) return;
+    if (armedPrefab === p) { setMode('select', document.getElementById('mode-select')); return; }   // a second click puts it back
+    armedPrefab = p;
+    armedBlock = cloneBlock(p);
+    currentMode = 'prefab';
+    currentTool = null;
+    selectedStructures = [];
+    document.querySelectorAll('sidebar .tool-btn').forEach(btn => {
+        if (btn.id === 'btn-snap' || btn.id === 'btn-overlap' || btn.id === 'btn-layerview') return;
+        btn.classList.remove('active');
+    });
+    renderPrefabs();
+    draw();
+}
+
+// Called whenever another tool or mode is chosen
+function clearArmedPrefab() {
+    if (!armedPrefab) return;
+    armedPrefab = null;
+    armedBlock = null;
+    renderPrefabs();
+}
+
+// R turns the prefab in hand a quarter turn clockwise, about the block's top-left corner, then back to that corner
+function rotateArmedBlock() {
+    if (!armedBlock) return;
+    const turned = armedBlock.items.map(it => {
+        const b = getStructureBounds(it);
+        return Object.assign({}, it, { rotation: ((it.rotation || 0) + 90) % 360, x: -(b.y + b.h), y: b.x });
+    });
+    const x0 = Math.min(...turned.map(it => it.x)), y0 = Math.min(...turned.map(it => it.y));
+    const round = v => Math.round(v * 1000) / 1000;
+    turned.forEach(it => { it.x = round(it.x - x0); it.y = round(it.y - y0); });
+    armedBlock = { uid: ++blockSerial, x0: 0, y0: 0, w: armedBlock.h, h: armedBlock.w, items: turned };
+}
+
+// The trial placement for the preview. It only has to be worked out again when something it depends on has changed:
+// the tile under the cursor, the prefab's turn, the map itself, the layer view or the snap/stack settings. Moving the
+// mouse within a tile, or zooming and panning with the cursor still, reuses the last result.
+let previewCache = [];   // the last few results, newest first (moving back and forth between tiles stays cheap)
+function previewArmedBlock() {
+    const aimX = mouseCanvasX - armedBlock.w / 2, aimY = mouseCanvasY - armedBlock.h / 2;
+    let fingerprint = structures.length;   // a cheap summary of the map: any edit, move or undo changes it
+    for (const s of structures) fingerprint = (fingerprint * 31 + s.x * 7 + s.y * 13 + (s.z || 0) * 17 + (s.rotation || 0) + s.type.length) % 1e9;
+    const key = [armedBlock.uid, snapMode ? Math.round(aimX) : aimX, snapMode ? Math.round(aimY) : aimY, fingerprint,
+        snapMode, allowOverlap, viewLayer, layerViewOnly, fobCount()].join('|');
+    const hit = previewCache.find(c => c.key === key);
+    if (hit) return hit.result;
+    const r = placeBlock(armedBlock, aimX, aimY, false, false, true);
+    r.sorted = r.news.slice().sort((a, b) => (a.z || 0) - (b.z || 0));
+    r.key = key;
+    previewCache.unshift({ key: key, result: r });
+    if (previewCache.length > 6) previewCache.pop();
+    return r;
+}
+
+// A click on the map: the prefab goes down exactly where the preview shows it, or not at all
+function placeArmedPrefab() {
+    if (!armedBlock) return false;
+    const r = placeBlock(armedBlock, mouseCanvasX - armedBlock.w / 2, mouseCanvasY - armedBlock.h / 2, false, true, true);
+    if (!r.ok) return false;
+    updateStats();
+    return true;
+}
+
+// ---- Importing: several .json files and/or .zip files at once ----
+const ZIP_MAX_ENTRIES = 500;
+const ZIP_MAX_ENTRY_BYTES = 5 * 1024 * 1024;
+const ZIP_MAX_TOTAL_BYTES = 50 * 1024 * 1024;
+
+// ---- The Import / Export Prefab window ----
+function openPrefabIoModal() {
+    setPrefabStatus('');
+    document.getElementById('prefab-export-btn').disabled = !prefabs.length;
+    document.getElementById('prefabIoModal').style.display = 'flex';
+}
+
+function closePrefabIoModal() {
+    document.getElementById('prefabIoModal').style.display = 'none';
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.getElementById('prefabIoModal').style.display === 'flex') closePrefabIoModal();
+});
+
+// ---- Exporting: every prefab as its own blueprint .json, together in one .zip ----
+let crcTable = null;
+function crc32(bytes) {
+    if (!crcTable) {
+        crcTable = new Uint32Array(256);
+        for (let n = 0; n < 256; n++) {
+            let c = n;
+            for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+            crcTable[n] = c >>> 0;
+        }
+    }
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+}
+
+// Builds a zip (files stored as they are, without compression: blueprints are small) from [{ name, data: Uint8Array }]
+function buildZip(files) {
+    const enc = new TextEncoder(), now = new Date();
+    const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+    const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    const parts = [], central = [];
+    let offset = 0;
+    files.forEach(f => {
+        const name = enc.encode(f.name), crc = crc32(f.data);
+        const local = new DataView(new ArrayBuffer(30));
+        local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);   // 0x0800: names are UTF-8
+        local.setUint16(8, 0, true); local.setUint16(10, dosTime, true); local.setUint16(12, dosDate, true);
+        local.setUint32(14, crc, true); local.setUint32(18, f.data.length, true); local.setUint32(22, f.data.length, true);
+        local.setUint16(26, name.length, true); local.setUint16(28, 0, true);
+        parts.push(new Uint8Array(local.buffer), name, f.data);
+        const dir = new DataView(new ArrayBuffer(46));
+        dir.setUint32(0, 0x02014b50, true); dir.setUint16(4, 20, true); dir.setUint16(6, 20, true); dir.setUint16(8, 0x0800, true);
+        dir.setUint16(10, 0, true); dir.setUint16(12, dosTime, true); dir.setUint16(14, dosDate, true);
+        dir.setUint32(16, crc, true); dir.setUint32(20, f.data.length, true); dir.setUint32(24, f.data.length, true);
+        dir.setUint16(28, name.length, true); dir.setUint32(42, offset, true);
+        central.push(new Uint8Array(dir.buffer), name);
+        offset += 30 + name.length + f.data.length;
+    });
+    const centralSize = central.reduce((n, p) => n + p.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+    end.setUint32(12, centralSize, true); end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+
+// A prefab's name made safe to use as a file name
+function prefabFileName(name) {
+    return name.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '').slice(0, 40) || 'Prefab';
+}
+
+function exportPrefabsZip() {
+    if (!prefabs.length) { setPrefabStatus('There are no prefabs to export yet.', true); return; }
+    const enc = new TextEncoder(), used = new Set();
+    const files = prefabs.map(p => {
+        const base = prefabFileName(p.name);
+        let name = base + '.json', n = 2;
+        while (used.has(name.toLowerCase())) name = base + ' (' + n++ + ').json';
+        used.add(name.toLowerCase());
+        const structuresOut = p.items.map(it => { const o = { type: it.type, rotation: it.rotation, x: it.x, y: it.y, z: it.z || 0 }; if (it.auto) o.auto = true; return o; });
+        return { name: name, data: enc.encode(JSON.stringify({ name: p.name, structures: structuresOut }, null, 2)) };
+    });
+    saveBlob(buildZip(files), 'wd-blueprinter-prefabs.zip');
+    setPrefabStatus('Exported ' + prefabs.length + (prefabs.length === 1 ? ' prefab' : ' prefabs') + ' as wd-blueprinter-prefabs.zip.');
+}
+
+function choosePrefabFiles() {
+    const input = document.getElementById('prefabFile');
+    input.value = '';   // so picking the same files twice still fires
+    input.click();
+}
+
+function onPrefabFilesChosen(input) {
+    const files = Array.from(input.files || []);
+    if (files.length) importPrefabFiles(files);
+}
+
+function readFileAs(file, how) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('could not be read'));
+        if (how === 'buffer') reader.readAsArrayBuffer(file); else reader.readAsText(file);
+    });
+}
+
+function decodeUtf8(bytes) {
+    return new TextDecoder('utf-8').decode(bytes).replace(/^\uFEFF/, '');
+}
+
+// Inflates raw deflate data with the browser's own decompressor, giving up past `limit` bytes
+async function inflateRaw(bytes, limit) {
+    if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot open zip files');
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.length;
+        if (total > limit) { reader.cancel(); throw new Error('a file in the zip is too large'); }
+        chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let at = 0;
+    chunks.forEach(c => { out.set(c, at); at += c.length; });
+    return out;
+}
+
+// Reads the .json files of a zip. Returns { entries: [{ name, text }], skipped, failed }.
+// Folders, __MACOSX junk, hidden files and anything that is not .json are skipped without a word.
+async function readZipJson(buffer) {
+    const u8 = new Uint8Array(buffer), dv = new DataView(buffer), len = u8.length;
+    let eocd = -1;
+    for (let i = len - 22; i >= Math.max(0, len - 22 - 65535); i--) {
+        if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('not a zip file');
+    const count = dv.getUint16(eocd + 10, true), dirOffset = dv.getUint32(eocd + 16, true);
+    if (count === 0xffff || dirOffset === 0xffffffff) throw new Error('zip64 archives are not supported');
+    if (count > ZIP_MAX_ENTRIES) throw new Error('too many files in the zip');
+    const entries = [];
+    let p = dirOffset, total = 0, failed = 0;
+    for (let n = 0; n < count; n++) {
+        if (p + 46 > len || dv.getUint32(p, true) !== 0x02014b50) throw new Error('the zip is damaged');
+        const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
+        const csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
+        const nlen = dv.getUint16(p + 28, true), elen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+        const local = dv.getUint32(p + 42, true);
+        const path = decodeUtf8(u8.subarray(p + 46, p + 46 + nlen));
+        p += 46 + nlen + elen + clen;
+        const base = path.split('/').pop();
+        if (!base || path.startsWith('__MACOSX/') || base.startsWith('.') || !/\.json$/i.test(base)) continue;
+        if ((flags & 1) || usize > ZIP_MAX_ENTRY_BYTES || (method !== 0 && method !== 8)) { failed++; continue; }
+        total += usize;
+        if (total > ZIP_MAX_TOTAL_BYTES) throw new Error('the zip is too large when unpacked');
+        try {
+            if (local + 30 > len || dv.getUint32(local, true) !== 0x04034b50) throw new Error('damaged');
+            const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+            if (start + csize > len) throw new Error('damaged');
+            const raw = u8.subarray(start, start + csize);
+            const data = method === 0 ? raw : await inflateRaw(raw, ZIP_MAX_ENTRY_BYTES);
+            if (data.length > ZIP_MAX_ENTRY_BYTES) throw new Error('too large');
+            entries.push({ name: base, text: decodeUtf8(data) });
+        } catch (e) { failed++; }
+    }
+    return { entries: entries, failed: failed };
+}
+
+async function importPrefabFiles(files) {
+    const problems = [];
+    let added = 0, droppedIn = 0, ignored = 0;
+    const addText = (text, fileName) => {
+        const r = prefabFromBlueprintText(text, fileName.replace(/\.json$/i, '').slice(0, 40));
+        if (r.error) { problems.push(fileName + ': ' + r.error); return; }
+        if (prefabs.length >= PREFAB_MAX_COUNT) { problems.push(fileName + ': the list is full'); return; }
+        prefabs.push(r.prefab);
+        added++;
+        if (r.droppedFobs) droppedIn++;
+    };
+    setPrefabStatus('Importing…');
+    for (const file of files) {
+        try {
+            if (/\.zip$/i.test(file.name)) {
+                const z = await readZipJson(await readFileAs(file, 'buffer'));
+                z.entries.forEach(en => addText(en.text, en.name));
+                if (z.failed) problems.push(file.name + ': ' + z.failed + ' file(s) in it could not be unpacked');
+                if (!z.entries.length && !z.failed) problems.push(file.name + ': no .json files in it');
+            } else if (/\.json$/i.test(file.name) || file.type === 'application/json') {
+                addText(await readFileAs(file, 'text'), file.name);
+            } else {
+                ignored++;
+            }
+        } catch (e) {
+            problems.push(file.name + ': ' + (e && e.message ? e.message : 'could not be read'));
+        }
+    }
+    const saved = savePrefabs();
+    renderPrefabs();
+    document.getElementById('prefab-export-btn').disabled = !prefabs.length;
+    const parts = [];
+    parts.push(added ? 'Added ' + added + (added === 1 ? ' prefab.' : ' prefabs.') : 'Nothing was added.');
+    if (droppedIn) parts.push('Extra FOBs were removed from ' + droppedIn + (droppedIn === 1 ? ' prefab' : ' prefabs') + ' (only the first is kept).');
+    if (ignored) parts.push(ignored + (ignored === 1 ? ' file' : ' files') + ' skipped: only .json and .zip files can be imported.');
+    if (!saved) parts.push('They could not be saved in this browser, so they will be gone after a reload.');
+    if (problems.length) parts.push('Problems: ' + problems.slice(0, 4).join('; ') + (problems.length > 4 ? '; and ' + (problems.length - 4) + ' more.' : '.'));
+    setPrefabStatus(parts.join(' '), !added || problems.length > 0 || !saved);
+}
+
+// Files can also be dropped onto the Prefabs tab
+function setupPrefabDrop() {
+    const panel = document.getElementById('prefabs');
+    if (!panel) return;
+    ['dragenter', 'dragover'].forEach(t => panel.addEventListener(t, e => { e.preventDefault(); panel.classList.add('dropping'); }));
+    ['dragleave', 'drop'].forEach(t => panel.addEventListener(t, e => { e.preventDefault(); panel.classList.remove('dropping'); }));
+    panel.addEventListener('drop', e => {
+        const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+        if (files.length) importPrefabFiles(files);
+    });
+}
+
+// The sidebar's scroll bars only show while the mouse is over the area they belong to
+function setupSidebarScrollbars() {
+    document.querySelectorAll('#buildables, #prefabs, .sidebar-fixed').forEach(el => {
+        el.addEventListener('pointerenter', () => el.classList.add('scroll-hover'));
+        el.addEventListener('pointerleave', () => el.classList.remove('scroll-hover'));
+    });
 }
