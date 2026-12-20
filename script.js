@@ -1,7 +1,11 @@
 // Stack Mode rules, per building:
 //   canOverlap       - may be placed on top of another object
 //   canBeOverlapped  - other objects may be placed on top of it
-// Placing or moving A onto B is allowed only if A.canOverlap && B.canBeOverlapped.
+// Placing or moving A onto B is allowed only if A.canOverlap && B.canBeOverlapped, or if A's stackableOn lists B's type.
+//   stackableOn      - types it may stand on although they are not canBeOverlapped
+//   minSupport       - the share of its footprint that has to rest on the base (default 1: all of it)
+//   gridStep         - with Grid Mode on, positions move in steps of this many tiles (default 1)
+//   parts            - several blocks of different height inside one footprint (see the Bremer)
 //
 // Layer rules, per building:
 //   w / h   - footprint on the grid (width / depth)
@@ -19,6 +23,10 @@
  * @prop {number} height
  * @prop {boolean} canOverlap
  * @prop {boolean} canBeOverlapped
+ * @prop {number} [gridStep]
+ * @prop {number} [minSupport]
+ * @prop {string[]} [stackableOn]
+ * @prop {{x0:number,y0:number,x1:number,y1:number,z:number,height:number}[]} [parts]
  */
 
 const COST_TYPE = {
@@ -61,15 +69,20 @@ const BUILDING_TYPES = {
 /** @type {Object.<string, Building>} */
 const BUILDABLES = {
     [BUILDING_TYPES.FOB_CENTER]: { name: 'FOB', supplyCost: 0, monetaryCost: 7500, costType: COST_TYPE.MONETARY, w: 3, h: 3, height: 9, canOverlap: false, canBeOverlapped: false },
-    [BUILDING_TYPES.BREMER]: { name: 'Bremer Wall', supplyCost: 27, w: 1, h: 1, height: 3, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.BREMER]: { name: 'Bremer Wall', supplyCost: 27, w: 1, h: 1, height: 3, canOverlap: true, canBeOverlapped: false,
+        // one building made of two solid parts (x0..x1 across the width, y0..y1 across the depth of the unturned footprint; z = underside above the building's own z):
+        // a 1 x 1 base plate half a tile tall, and a 1 x 0.5 wall on its north edge up to the full height
+        parts: [{ x0: 0, y0: 0, x1: 1, y1: 1, z: 0, height: 0.5 }, { x0: 0, y0: 0, x1: 1, y1: 0.5, z: 0.5, height: 2.5 }] },
     [BUILDING_TYPES.HESCO_SMALL]: { name: 'Hesco Block (Small)', supplyCost: 13, w: 1, h: 1, height: 1, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.HESCO_TALL]: { name: 'Hesco Block (Large)', supplyCost: 19, w: 1, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.HESCO_WALL]: { name: 'Hesco Wall', supplyCost: 61, w: 4, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.TANK_TRAP]: { name: 'Hedgehog', supplyCost: 19, w: 1, h: 1, height: 1, canOverlap: true, canBeOverlapped: false },
-    [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', supplyCost: 7, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.BARBED_WIRE]: { name: 'Barbed Wire', supplyCost: 7, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false,
+        minSupport: 0.6, stackableOn: [BUILDING_TYPES.BREMER, BUILDING_TYPES.BARBED_WIRE] },
     [BUILDING_TYPES.DOOR]: { name: 'Door', supplyCost: 65, w: 1, h: 1, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.WOODEN_STEP]: { name: 'Wooden Step', supplyCost: 13, w: 1, h: 1, height: 0.25, canOverlap: true, canBeOverlapped: true },
-    [BUILDING_TYPES.SANDBAG]: { name: 'Sandbag', supplyCost: 13, w: 1, h: 2, height: 1, canOverlap: true, canBeOverlapped: false },
+    [BUILDING_TYPES.SANDBAG]: { name: 'Sandbag', supplyCost: 13, w: 2, h: 0.5, height: 1, canOverlap: true, canBeOverlapped: false,
+        gridStep: 0.25, minSupport: 0.6, stackableOn: [BUILDING_TYPES.BREMER] },
     [BUILDING_TYPES.INDIRECT_SHELTER]: { name: 'Indirect Fire Shelter', supplyCost: 161, w: 5, h: 5, height: 2, canOverlap: false, canBeOverlapped: true },
     [BUILDING_TYPES.BUNKER]: { name: 'Bunker', supplyCost: 161, w: 4, h: 4, height: 2, canOverlap: true, canBeOverlapped: true },
     [BUILDING_TYPES.RECON_TOWER]: { name: 'Recon Tower', supplyCost: 161, w: 4, h: 4, height: 4, canOverlap: false, canBeOverlapped: true },
@@ -286,28 +299,74 @@ function resizeCanvas() {
 
 window.addEventListener('resize', resizeCanvas);
 
+// With Grid Mode on, a building's position moves in steps of its own gridStep (a tile unless its definition says otherwise).
+// A group (selection, prefab, paste) moves in the coarsest step of its members, so every member stays on its own grid.
+const gridStepOf = type => (BUILDABLES[type] && BUILDABLES[type].gridStep) || 1;
+const groupStepOf = list => list.reduce((m, it) => Math.max(m, gridStepOf(it.type)), 0) || 1;
+const snapTo = (v, step) => Math.round(v / step) * step;     // the nearest step
+const cellOf = (v, step) => Math.floor(v / step + 1e-9);     // the step cell a coordinate lies in
+
+// How far to turn (in degrees, the shorter way, within +-45) to bring an angle to the nearest quarter turn
+function quarterTurnDelta(deg) {
+    const r = (((deg % 360) + 360) % 360);
+    const d = Math.round(r / 90) * 90 - r;
+    return Math.abs(d) < 1e-9 ? 0 : d;
+}
+
+// Grid Mode switched on with several objects selected: the group as a whole turns, about the middle of its box, to the nearest
+// quarter turn (judged by its first member), so the angles of the members to each other stay as they are; then the whole group
+// moves by the offset that puts its first member on that member's grid. Not done if the group would not fit there.
+function snapGroupToGrid() {
+    const group = selectedStructures.slice();
+    const delta = quarterTurnDelta(group[0].rotation || 0);
+    const origins = selectionOrigins(), carried = carriedFlags(group);
+    const saved = group.map(st => ({ st: st, x: st.x, y: st.y, z: st.z || 0, rot: st.rotation || 0 }));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    group.forEach(st => { const b = colliderOf(st); x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); });
+    const px = (x0 + x1) / 2, py = (y0 + y1) / 2, T = turnOf(delta);
+    group.forEach((st, i) => {
+        const b = getStructureBounds(st), dx = b.x + b.w / 2 - px, dy = b.y + b.h / 2 - py;
+        st.rotation = tidyAngle((((st.rotation || 0) + delta) % 360 + 360) % 360);
+        const nb = getStructureBounds(st);
+        origins[i].x = px + dx * T.c - dy * T.s - nb.w / 2;
+        origins[i].y = py + dx * T.s + dy * T.c - nb.h / 2;
+    });
+    // the first member's position decides the shift onto the grid
+    const first = group[0], gs = gridStepOf(first.type);
+    const shiftX = snapTo(origins[0].x, gs) - origins[0].x, shiftY = snapTo(origins[0].y, gs) - origins[0].y;
+    origins.forEach(o => { o.x = tidy(o.x + shiftX); o.y = tidy(o.y + shiftY); });
+    if (tryGroupPlacement(origins, carried, 0, 0)) { settleStructures(); return true; }
+    saved.forEach(o => { o.st.x = o.x; o.st.y = o.y; o.st.z = o.z; o.st.rotation = o.rot; });
+    return false;
+}
+
 function toggleSnap() {
     snapMode = !snapMode;
     const btn = document.getElementById('btn-snap');
     const status = document.getElementById('snap-status');
     if (snapMode) {
         btn.classList.add('active');
-        status.innerText = 'Enabled (Grid)';
+        status.innerText = 'Enabled (Snap to grid)';
         
         let normRot = ((currentRotation % 360) + 360) % 360;
         if (normRot % 90 !== 0) {
             currentRotation = Math.round(normRot / 90) * 90;
         }
 
-        selectedStructures.forEach(st => {
+        if (selectedStructures.length > 1) snapGroupToGrid();
+        else selectedStructures.forEach(st => {
             let r = (((st.rotation || 0) % 360) + 360) % 360;
             st.rotation = (Math.round(r / 90) * 90) % 360;
-            st.x = Math.round(st.x);
-            st.y = Math.round(st.y);
+            st.x = snapTo(st.x, gridStepOf(st.type));
+            st.y = snapTo(st.y, gridStepOf(st.type));
         });
+        if (armedBlock) {   // the prefab in hand: turned as a whole to the nearest quarter turn
+            const delta = quarterTurnDelta(armedBlock.items[0].rotation || 0);
+            if (Math.abs(delta) > 1e-9) rotateArmedBlock(1, delta);
+        }
     } else {
         btn.classList.remove('active');
-        status.innerText = 'Disabled (Free)';
+        status.innerText = 'Disabled (Snap to edges)';
     }
     draw();
 }
@@ -328,16 +387,117 @@ function toggleOverlap() {
     draw();
 }
 
+// With Grid Mode off, R turns objects in steps of this many degrees (with Grid Mode on: quarter turns)
+const FREE_ROTATION_STEP = 15;
+// cosine and sine of an angle in degrees, exact at multiples of 90
+function turnOf(deg) {
+    const q = Math.round(deg / 90);
+    if (Math.abs(deg - q * 90) < 1e-9) return { c: [1, 0, -1, 0][((q % 4) + 4) % 4], s: [0, 1, 0, -1][((q % 4) + 4) % 4] };
+    const a = deg * Math.PI / 180;
+    return { c: Math.cos(a), s: Math.sin(a) };
+}
+const round6 = v => Math.round(v * 1e6) / 1e6;
+// A coordinate within 0.002 of a quarter tile is that quarter tile; any other is only rounded to 6 decimals.
+// Turning computes positions with sines and cosines; this keeps pieces that were on the grid exactly on it.
+const tidy = v => { const q = Math.round(v * 4) / 4; return Math.abs(v - q) < 0.002 ? q : round6(v); };
+const tidyAngle = a => { const q = Math.round(a / 15) * 15; return Math.abs(a - q) < 0.002 ? q : round6(a); };
+const tidyPose = o => {
+    const t = Object.assign({}, o, { x: tidy(o.x), y: tidy(o.y) });
+    if (Number.isFinite(o.z)) t.z = tidy(o.z);
+    if (Number.isFinite(o.rotation)) t.rotation = tidyAngle(o.rotation);
+    return t;
+};
+const round9 = v => Math.round(v * 1e9) / 1e9;   // (the prefab in hand is turned many times without being measured again: no visible drift)
+
 function getStructureBounds(s) {
     let def = BUILDABLES[s.type];
     let rot = s.rotation || 0;
     let w = def.w || 1;
     let h = def.h || 1;
-    let normRot = ((rot % 360) + 360) % 360;
-    if (Math.abs(normRot - 90) < 1 || Math.abs(normRot - 270) < 1 || Math.abs(normRot - 135) < 1 || Math.abs(normRot - 225) < 1) {
-        return { x: s.x, y: s.y, w: h, h: w };
-    }
+    // The footprint is the unrotated box, with width and depth swapped from 67.5 up to 157.5 degrees (measured either way round):
+    // 90 and 135 swap, 0, 45 and 180 do not, and the steps in between follow whichever of those they are nearest
+    const normRot = ((rot % 360) + 360) % 360, away = Math.min(normRot, 360 - normRot);
+    if (away >= 67.5 - 1e-6 && away < 157.5 - 1e-6) return { x: s.x, y: s.y, w: h, h: w };
     return { x: s.x, y: s.y, w: w, h: h };
+}
+
+// ---- Collision shapes ----
+// An object turned by a right angle is exactly its footprint box (getStructureBounds). Turned by any other angle it is a
+// rotated rectangle about the centre of that box: the shape is then { x, y, w, h } of the box that encloses it, plus
+// `obb` { cx, cy, hw, hh, c, s } (centre, half sides along its own axes, cosine and sine of the angle) for the exact test.
+function colliderOf(s) {
+    const b = getStructureBounds(s), rot = s.rotation || 0;
+    if (!rot) return b;
+    const m = ((rot % 90) + 90) % 90;
+    if (m < 0.01 || m > 89.99) return b;
+    const def = BUILDABLES[s.type], w = def.w || 1, h = def.h || 1;
+    const a = rot * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    const ex = Math.abs(c) * w / 2 + Math.abs(sn) * h / 2, ey = Math.abs(sn) * w / 2 + Math.abs(c) * h / 2;
+    return { x: cx - ex, y: cy - ey, w: 2 * ex, h: 2 * ey, obb: { cx: cx, cy: cy, hw: w / 2, hh: h / 2, c: c, s: sn } };
+}
+function colliderFrame(k) {
+    return k.obb || { cx: k.x + k.w / 2, cy: k.y + k.h / 2, hw: k.w / 2, hh: k.h / 2, c: 1, s: 0 };
+}
+
+// ---- Buildings made of parts ----
+// Most buildings are one solid block from z to z + height. A definition with `parts` (see the Bremer) is several blocks of
+// different height inside one footprint. Slabs are what everything above the ground sees: { k: shape, z0: underside, top }.
+function partCollider(s, p) {
+    const def = BUILDABLES[s.type], w = def.w || 1, h = def.h || 1, rot = s.rotation || 0;
+    const b = getStructureBounds(s), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    const quarter = Math.round(rot / 90), exact = Math.abs(rot - quarter * 90) < 0.01;
+    const a = (exact ? quarter * 90 : rot) * Math.PI / 180;
+    const c = exact ? Math.round(Math.cos(a)) : Math.cos(a), sn = exact ? Math.round(Math.sin(a)) : Math.sin(a);
+    const lx = (p.x0 + p.x1) / 2 - w / 2, ly = (p.y0 + p.y1) / 2 - h / 2, hw = (p.x1 - p.x0) / 2, hh = (p.y1 - p.y0) / 2;
+    const pcx = cx + lx * c - ly * sn, pcy = cy + lx * sn + ly * c;   // the part's centre, turned about the footprint's centre
+    const ex = Math.abs(c) * hw + Math.abs(sn) * hh, ey = Math.abs(sn) * hw + Math.abs(c) * hh;
+    const box = { x: pcx - ex, y: pcy - ey, w: 2 * ex, h: 2 * ey };
+    if (!exact) box.obb = { cx: pcx, cy: pcy, hw: hw, hh: hh, c: c, s: sn };
+    return box;
+}
+function slabsOf(s) {
+    const def = BUILDABLES[s.type], z = s.z || 0;
+    if (!def.parts) return [{ k: colliderOf(s), z0: z, top: z + heightOf(s.type) }];
+    return def.parts.map(p => ({ k: partCollider(s, p), z0: z + p.z, top: z + p.z + p.height }));
+}
+// the slabs of o that overlap shape k (the caller has checked o's footprint against k already)
+function slabsHit(o, k, buffer) {
+    if (!BUILDABLES[o.type].parts) { const z = o.z || 0; return [{ k: colliderOf(o), z0: z, top: z + heightOf(o.type) }]; }
+    return slabsOf(o).filter(sl => collidersIntersect(k, sl.k, buffer));
+}
+
+// Do the solid parts of two structures share space? (two slabs that overlap sideways by more than `buffer` and in height)
+function solidsClash(a, b, buffer) {
+    const bs = slabsOf(b);
+    for (const m of slabsOf(a)) for (const o of bs) {
+        if (o.top > m.z0 + Z_EPS && o.z0 < m.top - Z_EPS && collidersIntersect(m.k, o.k, buffer)) return true;
+    }
+    return false;
+}
+
+// Do two shapes overlap by more than `buffer` (the depth of the overlap along every axis has to exceed it)?
+function collidersIntersect(a, b, buffer = 0) {
+    if (!a.obb && !b.obb) return rectsIntersect(a, b, buffer);
+    if (!rectsIntersect(a, b, buffer)) return false;   // the enclosing boxes are apart (these are also the two world axes)
+    const A = colliderFrame(a), B = colliderFrame(b), dx = B.cx - A.cx, dy = B.cy - A.cy;
+    for (const F of [a.obb ? A : null, b.obb ? B : null]) {
+        if (!F) continue;
+        for (let k = 0; k < 2; k++) {
+            const nx = k ? -F.s : F.c, ny = k ? F.c : F.s;
+            const d = Math.abs(dx * nx + dy * ny);
+            const rA = A.hw * Math.abs(A.c * nx + A.s * ny) + A.hh * Math.abs(-A.s * nx + A.c * ny);
+            const rB = B.hw * Math.abs(B.c * nx + B.s * ny) + B.hh * Math.abs(-B.s * nx + B.c * ny);
+            if (rA + rB - d <= buffer + 1e-9) return false;   // (the sliver left by rounding does not count as overlap)
+        }
+    }
+    return true;
+}
+
+function pointInCollider(k, px, py) {
+    if (!k.obb) return px >= k.x && px < k.x + k.w && py >= k.y && py < k.y + k.h;
+    const o = k.obb, dx = px - o.cx, dy = py - o.cy;
+    return Math.abs(dx * o.c + dy * o.s) <= o.hw && Math.abs(-dx * o.s + dy * o.c) <= o.hh;
 }
 
 function isWithinBounds(x, y, w, h, b) {
@@ -352,6 +512,11 @@ function isWithinBounds(x, y, w, h, b) {
 // A structure may only rest on a flat surface that carries its whole footprint (placementSupport).
 // ---------------------------------------------------------------------------
 const Z_EPS = 1e-6;
+// Pieces that touch or overlap by no more than this (in tiles) count as only touching, and a piece may hang over the edge of
+// its support by no more than this. It is the same in both modes: a layout built with Grid Mode off has pieces that are slightly
+// off the grid, and with Grid Mode on a piece standing on the grid must still be placeable on and beside them.
+// (Smaller than the smallest grid step, 0.25, so on a grid it never changes a result.)
+const TOUCH_TOLERANCE = 0.2;
 const LAYER_HEIGHT = 2;
 const MAX_LAYERS = 5;
 const MAX_HEIGHT = LAYER_HEIGHT * MAX_LAYERS;
@@ -394,8 +559,8 @@ function rectsIntersect(a, b, buffer = 0) {
     );
 }
 
-// Is rectangle f completely covered by the union of rects? (f is shrunk by `buffer` first)
-function coversRect(f, rects, buffer = 0) {
+// Is rectangle f covered by the union of rects, at least `share` of its area (1 = completely)? (f is shrunk by `buffer` first)
+function coversRect(f, rects, buffer = 0, share = 1) {
     const x0 = f.x + buffer, y0 = f.y + buffer, x1 = f.x + f.w - buffer, y1 = f.y + f.h - buffer;
     if (x1 - x0 < 1e-9 || y1 - y0 < 1e-9) return true;
     const xs = [x0, x1], ys = [y0, y1];
@@ -405,16 +570,77 @@ function coversRect(f, rects, buffer = 0) {
     });
     xs.sort((a, b) => a - b);
     ys.sort((a, b) => a - b);
+    let missing = 0;
+    const allowed = (1 - share) * (x1 - x0) * (y1 - y0) + 1e-9;
     for (let i = 0; i < xs.length - 1; i++) {
         if (xs[i + 1] - xs[i] < 1e-9) continue;
         const cx = (xs[i] + xs[i + 1]) / 2;
         for (let j = 0; j < ys.length - 1; j++) {
             if (ys[j + 1] - ys[j] < 1e-9) continue;
             const cy = (ys[j] + ys[j + 1]) / 2;
-            if (!rects.some(r => cx > r.x && cx < r.x + r.w && cy > r.y && cy < r.y + r.h)) return false;
+            if (!rects.some(r => cx > r.x && cx < r.x + r.w && cy > r.y && cy < r.y + r.h)) {
+                missing += (xs[i + 1] - xs[i]) * (ys[j + 1] - ys[j]);
+                if (missing > allowed) return false;
+            }
         }
     }
     return true;
+}
+
+// The same for shapes: exact for boxes, and for turned shapes every cell of a 0.25 tile sample grid over f has to lie in one of them
+function coversCollider(f, rects, buffer = 0, share = 1) {
+    if (!f.obb && !rects.some(r => r.obb)) return coversRect(f, rects, buffer, share);
+    const o = colliderFrame(f), hw = o.hw - buffer, hh = o.hh - buffer;
+    if (hw < 1e-9 || hh < 1e-9) return true;
+    const nu = Math.max(1, Math.ceil(2 * hw / 0.25)), nv = Math.max(1, Math.ceil(2 * hh / 0.25));
+    const allowedMiss = (1 - share) * nu * nv + 1e-9;
+    let miss = 0;
+    for (let i = 0; i < nu; i++) {
+        const u = -hw + (i + 0.5) * 2 * hw / nu;
+        for (let j = 0; j < nv; j++) {
+            const v = -hh + (j + 0.5) * 2 * hh / nv;
+            const px = o.cx + u * o.c - v * o.s, py = o.cy + u * o.s + v * o.c;
+            if (!rects.some(r => pointInCollider(r, px, py)) && ++miss > allowedMiss) return false;
+        }
+    }
+    return true;
+}
+
+// ---- Edge snapping (Grid Mode off) ----
+// A shape being placed or moved snaps to the edges of the structures around it: along each of its own two axes, the
+// nearest alignment of one of its edges with an edge of a neighbour (flush against it, or lined up with it) within a few
+// screen pixels. A neighbour turned differently counts with its extent along these axes. Returns the move in tiles
+// { dx, dy }, or null when nothing is close enough. `skip` = structures to ignore (the ones being moved).
+const EDGE_SNAP_PX = 10;
+function edgeSnapOffset(k, skip = null) {
+    const T = Math.min(0.5, EDGE_SNAP_PX / (GRID_SIZE * scale));
+    const M = colliderFrame(k), ux = M.c, uy = M.s, vx = -M.s, vy = M.c;
+    const mu = M.cx * ux + M.cy * uy, mv = M.cx * vx + M.cy * vy;
+    const mu0 = mu - M.hw, mu1 = mu + M.hw, mv0 = mv - M.hh, mv1 = mv + M.hh;
+    const near = { x: k.x - T, y: k.y - T, w: k.w + 2 * T, h: k.h + 2 * T };
+    let bestU = 0, bestV = 0, foundU = false, foundV = false;
+    for (const o of structuresNear(near)) {
+        if (skip && skip.has(o)) continue;
+        const c = colliderOf(o);
+        if (c.x > near.x + near.w || c.x + c.w < near.x || c.y > near.y + near.h || c.y + c.h < near.y) continue;
+        const N = colliderFrame(c);
+        const nu = N.cx * ux + N.cy * uy, nv = N.cx * vx + N.cy * vy;
+        const ru = N.hw * Math.abs(N.c * ux + N.s * uy) + N.hh * Math.abs(-N.s * ux + N.c * uy);
+        const rv = N.hw * Math.abs(N.c * vx + N.s * vy) + N.hh * Math.abs(-N.s * vx + N.c * vy);
+        const nu0 = nu - ru, nu1 = nu + ru, nv0 = nv - rv, nv1 = nv + rv;
+        if (nv0 - T <= mv1 && nv1 + T >= mv0) {   // beside it along u, at least nearly
+            for (const d of [nu1 - mu0, nu0 - mu1, nu0 - mu0, nu1 - mu1]) {
+                if (Math.abs(d) <= T && (!foundU || Math.abs(d) < Math.abs(bestU) - 1e-9)) { bestU = d; foundU = true; }
+            }
+        }
+        if (nu0 - T <= mu1 && nu1 + T >= mu0) {
+            for (const d of [nv1 - mv0, nv0 - mv1, nv0 - mv0, nv1 - mv1]) {
+                if (Math.abs(d) <= T && (!foundV || Math.abs(d) < Math.abs(bestV) - 1e-9)) { bestV = d; foundV = true; }
+            }
+        }
+    }
+    if (!foundU && !foundV) return null;
+    return { dx: bestU * ux + bestV * vx, dy: bestU * uy + bestV * vy };
 }
 
 // Where would a building of this type, placed on this footprint, come to rest?
@@ -432,7 +658,7 @@ const BLOCK_INDEX_CELL = 8;
 function buildBlockIndex(list) {
     const cells = new Map(), S = BLOCK_INDEX_CELL;
     for (const st of list) {
-        const b = getStructureBounds(st);
+        const b = colliderOf(st);
         const cx1 = Math.floor((b.x + b.w) / S), cy1 = Math.floor((b.y + b.h) / S);
         for (let cx = Math.floor(b.x / S); cx <= cx1; cx++) {
             for (let cy = Math.floor(b.y / S); cy <= cy1; cy++) {
@@ -460,44 +686,58 @@ function queryIndex(index, rect) {
     return out;
 }
 
-function placementSupport(x, y, w, h, type, skip = null) {
-    if (x < 0 || y < 0 || x + w > COLS || y + h > ROWS) return { ok: false, z: 0 };
+// How much of its footprint has to rest on the base: the building's minSupport (1 = all of it)
+function minSupportOf(type) { return BUILDABLES[type].minSupport || 1; }
+// May `type` stand on a building of type `baseType`? Yes if that is canBeOverlapped, or the building lists it in stackableOn
+function canStackOn(type, baseType) {
     const def = BUILDABLES[type];
-    const buffer = snapMode ? 0 : 0.2;
-    const F = { x: x, y: y, w: w, h: h };
+    if (!def.canOverlap) return false;
+    return BUILDABLES[baseType].canBeOverlapped || (def.stackableOn || []).includes(baseType);
+}
+
+function placementSupport(x, y, w, h, type, skip = null, rotation = 0) {
+    // (x, y, w, h) is the footprint box of the building; turned by a non-right angle its shape is the rotated rectangle in it
+    const F = rotation ? colliderOf({ type: type, rotation: rotation, x: x, y: y }) : { x: x, y: y, w: w, h: h };
+    if (F.x < 0 || F.y < 0 || F.x + F.w > COLS || F.y + F.h > ROWS) return { ok: false, z: 0 };
+    const buffer = TOUCH_TOLERANCE;
     const skipSet = skip instanceof Set ? skip : Array.isArray(skip) ? new Set(skip) : null;   // a Set: a group of 200 would otherwise be searched for every structure
     const isSkipped = s => skipSet ? skipSet.has(s) : s === skip;
     const fits = z => ({ ok: z + heightOf(type) <= MAX_HEIGHT + Z_EPS, z: z });
 
-    const touching = structuresNear(F).filter(s => !isSkipped(s) && rectsIntersect(F, getStructureBounds(s), buffer));
+    const touching = structuresNear(F).filter(s => !isSkipped(s) && collidersIntersect(F, colliderOf(s), buffer));
     if (touching.length === 0) return fits(0);
 
-    const surface = Math.max(...touching.map(topOf));
-    const plane = touching.filter(s => Math.abs(topOf(s) - surface) < Z_EPS);
-    if (!coversRect(F, plane.map(getStructureBounds), buffer)) return { ok: false, z: surface };
+    const hit = [];   // { sl, s }: every slab under the footprint, with the building it belongs to
+    let surface = -Infinity;
+    for (const s of touching) for (const sl of slabsHit(s, F, buffer)) { hit.push({ sl: sl, s: s }); if (sl.top > surface) surface = sl.top; }
+    const plane = hit.filter(e => Math.abs(e.sl.top - surface) < Z_EPS);
+    if (!coversCollider(F, plane.map(e => e.sl.k), buffer, minSupportOf(type))) return { ok: false, z: surface };
 
-    const byFlags = allowOverlap && def.canOverlap && plane.every(s => BUILDABLES[s.type].canBeOverlapped);
+    const byFlags = allowOverlap && plane.every(e => canStackOn(type, e.s.type));
     if (!byFlags) return { ok: false, z: surface };
     return fits(surface);
 }
 
 // Is an already-placed structure standing legitimately where it is? (geometry only: nothing shares
 // its space, and above ground it is carried over its whole footprint)
-function restingGeometry(st) {
-    const b = getStructureBounds(st);
+// `group` (a Set) = structures that are being moved together with st: they keep their positions relative to each other, so they are
+// not checked against each other (a layout that stands as it is must stay movable as a whole, whatever its inner tolerances),
+// and a member resting on another member (`carried`) keeps resting on it.
+function restingGeometry(st, group = null, carried = false) {
+    const b = colliderOf(st);
     if (b.x < 0 || b.y < 0 || b.x + b.w > COLS || b.y + b.h > ROWS) return false;
-    const buffer = snapMode ? 0 : 0.2;
+    const buffer = TOUCH_TOLERANCE;
     const z = st.z || 0, top = topOf(st);
     if (z < -Z_EPS || top > MAX_HEIGHT + Z_EPS) return false;
-    const others = structuresNear(b).filter(o => o !== st && rectsIntersect(b, getStructureBounds(o), buffer));
+    const others = structuresNear(b).filter(o => o !== st && collidersIntersect(b, colliderOf(o), buffer));
+    const hit = [];
     for (const o of others) {
-        if (topOf(o) > z + Z_EPS && (o.z || 0) < top - Z_EPS) {
-            return false;
-        }
+        if (!(group && group.has(o)) && solidsClash(st, o, buffer)) return false;   // something solid shares its space
+        for (const sl of slabsHit(o, b, buffer)) hit.push(sl);
     }
-    if (z <= Z_EPS) return true;
-    const plane = others.filter(o => Math.abs(topOf(o) - z) < Z_EPS);
-    return plane.length > 0 && coversRect(b, plane.map(getStructureBounds), buffer);
+    if (z <= Z_EPS || carried) return true;
+    const plane = hit.filter(sl => Math.abs(sl.top - z) < Z_EPS);
+    return plane.length > 0 && coversCollider(b, plane.map(sl => sl.k), buffer, minSupportOf(st.type));
 }
 
 // ---- Moving a selection ----
@@ -506,11 +746,16 @@ function restingGeometry(st) {
 // `above` = the unselected structures currently resting on that member. They are not obstacles to it
 // (a base may slide out from under them; they then fall, see settleStructures).
 function selectionOrigins() {
-    const buffer = snapMode ? 0 : 0.2;
+    const buffer = TOUCH_TOLERANCE;
     return selectedStructures.map(st => {
-        const b = getStructureBounds(st), top = topOf(st);
-        const above = structures.filter(o => !selectedStructures.includes(o) && (o.z || 0) >= top - Z_EPS &&
-            rectsIntersect(b, getStructureBounds(o), buffer));
+        const b = colliderOf(st), top = topOf(st);
+        const parted = !!BUILDABLES[st.type].parts;
+        const above = structures.filter(o => {
+            if (selectedStructures.includes(o) || !collidersIntersect(b, colliderOf(o), buffer)) return false;
+            if (!parted) return (o.z || 0) >= top - Z_EPS;
+            const ok = o.z || 0, ko = colliderOf(o);   // resting on one of the parts it overlaps
+            return slabsHit(st, ko, buffer).some(sl => sl.top <= ok + Z_EPS) && slabsHit(st, ko, buffer).every(sl => sl.z0 < ok + Z_EPS);
+        });
         return { st: st, x: st.x, y: st.y, z: st.z || 0, above: above };
     });
 }
@@ -520,15 +765,15 @@ function restoreOrigins(origins) {
 }
 
 function carriedFlags(group) {
-    const buffer = snapMode ? 0 : 0.2;
+    const buffer = TOUCH_TOLERANCE;
     let index = null;   // built only if something in the group is raised
     return group.map(st => {
         const z = st.z || 0;
         if (!(z > Z_EPS)) return false;
-        const b = getStructureBounds(st);
+        const b = colliderOf(st);
         if (!index) index = buildBlockIndex(group);
-        return queryIndex(index, b).some(o => o !== st && topOf(o) <= z + Z_EPS &&
-            rectsIntersect(b, getStructureBounds(o), buffer));
+        return queryIndex(index, b).some(o => o !== st && collidersIntersect(b, colliderOf(o), buffer) &&
+            (BUILDABLES[o.type].parts ? slabsHit(o, b, buffer).some(sl => sl.top <= z + Z_EPS) : topOf(o) <= z + Z_EPS));
     });
 }
 
@@ -546,7 +791,7 @@ function tryGroupPlacement(origins, carried, ddx, ddy) {
         const b = getStructureBounds(origins[i].st);
         const above = origins[i].above;
         const skip = above && above.length ? new Set([...groupSet, ...above]) : groupSet;
-        const sup = placementSupport(b.x, b.y, b.w, b.h, origins[i].st.type, skip);
+        const sup = placementSupport(b.x, b.y, b.w, b.h, origins[i].st.type, skip, origins[i].st.rotation);
         if (!sup.ok) return false;
         const d = sup.z - origins[i].z;
         if (delta === null) delta = d;
@@ -554,7 +799,7 @@ function tryGroupPlacement(origins, carried, ddx, ddy) {
     }
     if (delta === null) delta = 0;
     origins.forEach(o => { o.st.z = o.z + delta; });
-    return group.every(restingGeometry);
+    return group.every((st, i) => restingGeometry(st, groupSet, carried[i]));
 }
 
 // Puts a block at its origins + (ddx, ddy) and checks it against the map's structures only (`structures` must not hold
@@ -567,7 +812,7 @@ function tryAimedPlacement(origins, carried, ddx, ddy) {
     for (let i = 0; i < origins.length; i++) {
         if (carried[i]) continue;
         const st = origins[i].st, b = getStructureBounds(st);
-        const sup = placementSupport(b.x, b.y, b.w, b.h, st.type);
+        const sup = placementSupport(b.x, b.y, b.w, b.h, st.type, null, st.rotation);
         if (!sup.ok) return false;
         const d = sup.z - origins[i].z;
         if (delta === null) delta = d;
@@ -575,15 +820,15 @@ function tryAimedPlacement(origins, carried, ddx, ddy) {
     }
     if (delta === null) delta = 0;
     origins.forEach(o => { o.st.z = o.z + delta; });
-    const buffer = snapMode ? 0 : 0.2;
+    const buffer = TOUCH_TOLERANCE;
     for (let i = 0; i < origins.length; i++) {
         if (!carried[i]) continue;
-        const st = origins[i].st, b = getStructureBounds(st);
+        const st = origins[i].st, b = colliderOf(st);
         if (b.x < 0 || b.y < 0 || b.x + b.w > COLS || b.y + b.h > ROWS) return false;
-        const z = st.z || 0, top = topOf(st);
-        if (top > MAX_HEIGHT + Z_EPS) return false;
+        if (topOf(st) > MAX_HEIGHT + Z_EPS) return false;
         for (const o of structuresNear(b)) {
-            if (rectsIntersect(b, getStructureBounds(o), buffer) && topOf(o) > z + Z_EPS && (o.z || 0) < top - Z_EPS) return false;
+            if (!collidersIntersect(b, colliderOf(o), buffer)) continue;
+            if (solidsClash(st, o, buffer)) return false;
         }
     }
     return true;
@@ -592,65 +837,119 @@ function tryAimedPlacement(origins, carried, ddx, ddy) {
 // ---- Rotating a group ----
 // R turns the whole selection 90 degrees clockwise around one pivot, the centre of the selection's footprint, and
 // turns every member by 90 degrees as well, so the group keeps its shape. Footprints are axis-aligned boxes, so
-// a group always turns in 90 degree steps. With Snap on (and a group that sits on the grid) the pivot is moved by
+// a group always turns in 90 degree steps. With Grid Mode on (and a group that sits on the grid) the pivot is moved by
 // at most half a tile so that every member lands exactly on the grid. The pivot is remembered between presses, so
 // four presses in a row bring the group back exactly where it started.
-let rotationPivot = null;
+// The sequence of turns of the current selection: where it started and the total angle so far. It goes on as long as the
+// selection stays exactly as the last turn left it.
+let turnSeq = null;
+function turnSeqFor(group) {
+    if (turnSeq && turnSeq.stamp === groupStamp(group) && turnSeq.members.length === group.length && group.every((st, i) => st === turnSeq.members[i])) return turnSeq;
+    turnSeq = { members: group.slice(), stamp: groupStamp(group), total: 0, start: group.map(st => ({ st: st, x: st.x, y: st.y, rot: st.rotation || 0 })) };
+    return turnSeq;
+}
 function groupStamp(group) {
     return group.map(st => st.x + ',' + st.y + ',' + (st.rotation || 0)).join(';');
 }
-function rotateSelectionGroup() {
+// Turns the selection by `angle` degrees (clockwise when positive) from where it stands: several objects together about one pivot
+// (the middle of their box, kept between presses), a single object about its own middle (or, with Grid Mode on, about its corner).
+// Returns { ok: true } when the turned selection stands legally there, and then it stays turned; otherwise nothing changes and
+// { ok: false, poses } holds the turned positions that were refused ({ type, x, y, z, rotation } for each member), to be shown as a ghost.
+function turnSelectionBy(angle) {
     const group = selectedStructures.slice();
     const saved = group.map(st => ({ st: st, x: st.x, y: st.y, z: st.z || 0, rot: st.rotation || 0 }));
     const origins = selectionOrigins();                  // what rests on the group is worked out from where it is now
     const carried = carriedFlags(group);
+    const single = group.length === 1;
 
-    let pivot;
-    if (rotationPivot && rotationPivot.stamp === groupStamp(group) && rotationPivot.members.length === group.length &&
-        group.every((st, i) => st === rotationPivot.members[i])) {
-        pivot = rotationPivot;                           // pressing R again: keep turning around the same point
-    } else {
+    // Turns are worked out from where the sequence of presses started, by the total angle: four quarter turns come back exactly,
+    // and a total that is a quarter turn lands on the grid whenever the selection started on it
+    const seq = turnSeqFor(group);
+    const total = seq.total + angle;
+    const T = turnOf(total);
+    const quarter = Math.abs(total / 90 - Math.round(total / 90)) < 1e-9;
+    const u = groupStepOf(group);
+    const onGrid = seq.start.every(p => Math.abs(p.x - snapTo(p.x, gridStepOf(p.st.type))) < 0.002 && Math.abs(p.y - snapTo(p.y, gridStepOf(p.st.type))) < 0.002);
+    const at = seq.start.map(p => { const o = { type: p.st.type, x: p.x, y: p.y, rotation: p.rot }; return { o: o, b: getStructureBounds(o) }; });
+    let pivot = null;
+    if (!single) {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        group.forEach(st => {
-            const b = getStructureBounds(st);
+        seq.start.forEach(p => {
+            const b = colliderOf({ type: p.st.type, x: p.x, y: p.y, rotation: p.rot });
             x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
         });
         let px = (x0 + x1) / 2, py = (y0 + y1) / 2;
-        const onGrid = group.every(st => Math.abs(st.x - Math.round(st.x)) < 1e-6 && Math.abs(st.y - Math.round(st.y)) < 1e-6);
-        // a 90 degree turn keeps the grid only around a tile corner or a tile centre, not around a tile edge
-        if (snapMode && onGrid && Math.abs(((px * 2) % 2) - ((py * 2) % 2)) > 1e-6) py += 0.5;
+        // a 90 degree turn keeps the grid only around a grid corner or a grid centre, not around a grid edge
+        if (quarter && onGrid && Math.abs(((px * 2) % (2 * u)) - ((py * 2) % (2 * u))) > 1e-6) py += u / 2;
         pivot = { x: px, y: py };
     }
 
-    // every member's centre turns clockwise around the pivot, and the member's own rotation goes up by 90
-    const rel = group.map(st => { const b = getStructureBounds(st); return { dx: b.x + b.w / 2 - pivot.x, dy: b.y + b.h / 2 - pivot.y }; });
+    // every member's centre turns around the pivot, and the member's own rotation changes by the same angle
     group.forEach((st, i) => {
-        st.rotation = ((st.rotation || 0) + 90) % 360;
+        const p = seq.start[i], b = at[i].b, cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        st.rotation = tidyAngle((((p.rot) + total) % 360 + 360) % 360);
         const nb = getStructureBounds(st);               // its footprint after the turn
-        origins[i].x = pivot.x - rel[i].dy - nb.w / 2;
-        origins[i].y = pivot.y + rel[i].dx - nb.h / 2;
+        if (single) {
+            // free turning keeps the middle; on the grid (or a quarter turn of a piece that stands on it) the corner stays
+            if (quarter && onGrid || snapMode) { origins[i].x = p.x; origins[i].y = p.y; }
+            else { origins[i].x = tidy(cx - nb.w / 2); origins[i].y = tidy(cy - nb.h / 2); }
+        } else {
+            const dx = cx - pivot.x, dy = cy - pivot.y;
+            origins[i].x = tidy(pivot.x + dx * T.c - dy * T.s - nb.w / 2);
+            origins[i].y = tidy(pivot.y + dx * T.s + dy * T.c - nb.h / 2);
+        }
     });
     if (tryGroupPlacement(origins, carried, 0, 0)) {
         settleStructures();
-        rotationPivot = { x: pivot.x, y: pivot.y, members: group, stamp: groupStamp(group) };
-        return true;
+        seq.total = total; seq.stamp = groupStamp(group);
+        return { ok: true };
     }
+    const poses = group.map(st => ({ type: st.type, x: st.x, y: st.y, z: st.z || 0, rotation: st.rotation }));
     saved.forEach(o => { o.st.x = o.x; o.st.y = o.y; o.st.z = o.z; o.st.rotation = o.rot; });   // blocked: nothing changes
-    return false;
+    return { ok: false, poses: poses };
+}
+
+function rotateSelectionGroup(dir = 1) {   // dir 1: clockwise, -1: counter-clockwise; one step of the current mode
+    return turnSelectionBy((snapMode ? 90 : FREE_ROTATION_STEP) * dir).ok;
+}
+
+// A turn that was refused is kept as a ghost: pressing R or Q again carries on from there, and the first legal angle is applied.
+// It lasts as long as the selection stays exactly as it was.
+let pendingTurn = null;   // { angle, members, stamp, poses }
+function pendingTurnShown() {
+    const p = pendingTurn;
+    if (!p) return null;
+    if (p.members.length !== selectedStructures.length || !p.members.every((st, i) => st === selectedStructures[i]) || p.stamp !== groupStamp(selectedStructures)) {
+        pendingTurn = null;
+        return null;
+    }
+    return p;
+}
+function turnSelection(turn) {
+    const step = (snapMode ? 90 : FREE_ROTATION_STEP) * turn;
+    const shown = pendingTurnShown();
+    const total = (shown ? shown.angle : 0) + step;
+    const res = turnSelectionBy(total);
+    if (res.ok) {
+        pendingTurn = null;
+        if (selectedStructures.length === 1) currentRotation = selectedStructures[0].rotation || 0;
+        rebaseDrag();
+    } else {
+        pendingTurn = { angle: total, members: selectedStructures.slice(), stamp: groupStamp(selectedStructures), poses: res.poses };
+    }
 }
 
 // Anything left without support (its base was removed or moved away) drops to the surface below it
 function settleStructures() {
-    const buffer = snapMode ? 0 : 0.2;
+    const buffer = TOUCH_TOLERANCE;
     [...structures].sort((a, b) => (a.z || 0) - (b.z || 0)).forEach(s => {
         const z = s.z || 0;
         if (z <= Z_EPS) return;
-        const b = getStructureBounds(s);
+        const b = colliderOf(s);
         let floor = 0;
         structures.forEach(o => {
-            if (o === s || !rectsIntersect(b, getStructureBounds(o), buffer)) return;
-            const t = topOf(o);
-            if (t <= z + Z_EPS && t > floor) floor = t;
+            if (o === s || !collidersIntersect(b, colliderOf(o), buffer)) return;
+            for (const sl of slabsHit(o, b, buffer)) if (sl.top <= z + Z_EPS && sl.top > floor) floor = sl.top;
         });
         if (floor < z - Z_EPS) s.z = floor;
     });
@@ -775,13 +1074,27 @@ let lastPlacedX = null, lastPlacedY = null;
 function fobCount(list = structures) { return list.filter(s => s.type === BUILDING_TYPES.FOB_CENTER).length; }
 function fobBlocked(type) { return type === BUILDING_TYPES.FOB_CENTER && fobCount() > 0; }
 
+// Where the tool in hand goes when it is aimed at (gridX, gridY): { obj, b, sup } for the object (a box and where it rests).
+// With Grid Mode off the spot is first moved to the nearest edges of the structures around it, unless it cannot be placed there.
+function aimTool(gridX, gridY) {
+    const make = (x, y) => {
+        const obj = { type: currentTool, rotation: currentRotation, x: x, y: y };
+        const b = getStructureBounds(obj);
+        return { obj: obj, b: b, sup: placementSupport(b.x, b.y, b.w, b.h, currentTool, null, currentRotation) };
+    };
+    const gs = gridStepOf(currentTool);
+    const px = snapMode ? cellOf(gridX, gs) * gs : gridX, py = snapMode ? cellOf(gridY, gs) * gs : gridY;
+    const raw = make(px, py);
+    if (snapMode) return raw;
+    const d = edgeSnapOffset(colliderOf(raw.obj));
+    if (!d) return raw;
+    const snapped = make(px + d.dx, py + d.dy);
+    return snapped.sup.ok ? snapped : raw;
+}
+
 function placeAt(gridX, gridY) {
     if (!BUILDABLES[currentTool] || fobBlocked(currentTool)) return false;
-    let placeX = snapMode ? Math.floor(gridX) : gridX;
-    let placeY = snapMode ? Math.floor(gridY) : gridY;
-    let tempObj = { type: currentTool, rotation: currentRotation, x: placeX, y: placeY };
-    let b = getStructureBounds(tempObj);
-    const sup = placementSupport(b.x, b.y, b.w, b.h, currentTool);
+    const aim = aimTool(gridX, gridY), sup = aim.sup, placeX = aim.obj.x, placeY = aim.obj.y;
     if (!sup.ok || !isZVisible(sup.z)) return false;   // nothing can be built into a hidden layer
     const placed = { x: placeX, y: placeY, z: sup.z, type: currentTool, rotation: currentRotation };
     structures.push(placed);
@@ -833,7 +1146,9 @@ function addAutoTopping(base) {
 function paintTo(gx, gy) {
     let placed = false;
     if (snapMode) {
-        let cx = Math.floor(gx), cy = Math.floor(gy);
+        // cells of the tool's own grid step (a tile for most buildings)
+        const gs = gridStepOf(currentTool);
+        let cx = cellOf(gx, gs), cy = cellOf(gy, gs);
         let fx = lastPaintX === null ? cx : lastPaintX;
         let fy = lastPaintY === null ? cy : lastPaintY;
         let steps = Math.max(Math.abs(cx - fx), Math.abs(cy - fy), 1);
@@ -845,8 +1160,8 @@ function paintTo(gx, gy) {
             // With stacking on, nothing blocks repeats, so skip a cell while its footprint would still
             // overlap the previous placement (per axis: a 1x4 wall dragged sideways advances 1 tile)
             if (allowOverlap && lastPlacedX !== null &&
-                Math.abs(x - lastPlacedX) < sb.w && Math.abs(y - lastPlacedY) < sb.h) continue;
-            if (placeAt(x + 0.5, y + 0.5)) { placed = true; lastPlacedX = x; lastPlacedY = y; }
+                Math.abs(x - lastPlacedX) * gs < sb.w - 1e-9 && Math.abs(y - lastPlacedY) * gs < sb.h - 1e-9) continue;
+            if (placeAt((x + 0.5) * gs, (y + 0.5) * gs)) { placed = true; lastPlacedX = x; lastPlacedY = y; }
         }
 
         lastPaintX = cx;
@@ -984,7 +1299,7 @@ function copySelection() {
     if (!selectedStructures.length) return false;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     selectedStructures.forEach(st => {
-        const b = getStructureBounds(st);
+        const b = colliderOf(st);
         x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y);
         x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
     });
@@ -1012,6 +1327,9 @@ const NEAREST_OFFSETS = (() => {
 // spot, otherwise only the aimed spot counts. With `keep` the new structures stay on the map when they fit;
 // otherwise they are taken off again (a trial run, used for the placement preview).
 // Returns { ok, news }: the new structures (in their final or, when not ok, tentative position).
+// the grid step of a block: the coarsest of its pieces
+function blockStepOf(block) { return block.step || (block.step = groupStepOf(block.items)); }
+
 function placeBlock(block, aimX, aimY, nearest, keep, dropFob) {
     // with dropFob a FOB in the block is left out while one already stands (what stood on it comes down)
     if (dropFob && fobCount() > 0 && fobCount(block.items) > 0) block = block.withoutFob || (block.withoutFob = withoutFob(block));
@@ -1025,8 +1343,13 @@ function placeBlock(block, aimX, aimY, nearest, keep, dropFob) {
     // which pieces rest on others of the block depends only on the block itself, not on where it is put: once per block
     if (!block.carriedFor || block.carriedFor.snap !== snapMode) block.carriedFor = { snap: snapMode, flags: carriedFlags(news) };
     const carried = block.carriedFor.flags;
-    const baseDx = (snapMode ? Math.round(aimX) : aimX) - block.x0;
-    const baseDy = (snapMode ? Math.round(aimY) : aimY) - block.y0;
+    const bs = snapMode ? blockStepOf(block) : 1;
+    let baseDx = (snapMode ? snapTo(aimX, bs) : aimX) - block.x0;
+    let baseDy = (snapMode ? snapTo(aimY, bs) : aimY) - block.y0;
+    // Grid Mode off: the block as a whole snaps to the edges around it (tried first; the spot it was aimed at is the fallback)
+    const edgeTo = snapMode ? null : edgeSnapOffset({ x: baseDx + block.x0, y: baseDy + block.y0, w: block.w, h: block.h });
+    const rawDx = baseDx, rawDy = baseDy;
+    if (edgeTo && nearest) { baseDx += edgeTo.dx; baseDy += edgeTo.dy; }   // paste looks around for a free spot anyway
 
     // Only structures near the block can touch it, so the checks run against those and the block itself, not the whole map.
     // The margin covers the search for the nearest free spot (up to NEAREST_RADIUS tiles away) and the touch tolerance.
@@ -1034,7 +1357,7 @@ function placeBlock(block, aimX, aimY, nearest, keep, dropFob) {
     const rx0 = baseDx + block.x0 - margin, ry0 = baseDy + block.y0 - margin;
     const region = { x: rx0, y: ry0, w: block.w + 2 * margin, h: block.h + 2 * margin };
     const everything = structures;
-    const nearby = everything.filter(o => rectsIntersect(region, getStructureBounds(o), 0));
+    const nearby = everything.filter(o => rectsIntersect(region, colliderOf(o), 0));
 
     let ok = false;
     try {
@@ -1049,7 +1372,10 @@ function placeBlock(block, aimX, aimY, nearest, keep, dropFob) {
             // the aimed spot only: the block is blocked as soon as one piece cannot be placed
             structures = nearby;
             blockIndex = buildBlockIndex(nearby);
-            ok = tryAimedPlacement(origins, carried, baseDx, baseDy) && news.every(isVisible);
+            const attempts = edgeTo ? [[rawDx + edgeTo.dx, rawDy + edgeTo.dy], [rawDx, rawDy]] : [[rawDx, rawDy]];
+            for (const [ax, ay] of attempts) {
+                if (tryAimedPlacement(origins, carried, ax, ay) && news.every(isVisible)) { ok = true; break; }
+            }
         }
     } finally {
         structures = everything;
@@ -1098,9 +1424,12 @@ function dragAction(buttons, shift, clientX, clientY, viaCamera) {
         // A small movement threshold keeps a plain click from nudging anything; moving the camera is deliberate
         if (!groupMoved && (viaCamera || Math.hypot(clientX - groupScreenX, clientY - groupScreenY) > 4)) groupMoved = true;
         if (groupMoved) {
-            let ddx = snapMode ? Math.floor(mouseCanvasX) - Math.floor(groupStartX) : mouseCanvasX - groupStartX;
-            let ddy = snapMode ? Math.floor(mouseCanvasY) - Math.floor(groupStartY) : mouseCanvasY - groupStartY;
-            moveGroupTo(ddx, ddy);
+            const gs = snapMode ? groupStepOf(selectedStructures) : 1;
+            let ddx = snapMode ? (cellOf(mouseCanvasX, gs) - cellOf(groupStartX, gs)) * gs : mouseCanvasX - groupStartX;
+            let ddy = snapMode ? (cellOf(mouseCanvasY, gs) - cellOf(groupStartY, gs)) * gs : mouseCanvasY - groupStartY;
+            const snapped = snapMode ? null : edgeSnapGroup(ddx, ddy);   // Grid Mode off: line the group up with what is around it
+            if (snapped && tryGroupDelta(snapped.dx, snapped.dy)) { groupDx = snapped.dx; groupDy = snapped.dy; }
+            else moveGroupTo(ddx, ddy);
             requestDraw();
         }
     } else if (leftDrag && currentMode === 'paint' && currentTool !== null) {
@@ -1193,7 +1522,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (mod || e.altKey) return;
     const nudge = e.key.startsWith('Arrow');
-    if (nudge || k === 'r' || e.key === 'Delete' || e.key === 'Backspace') {
+    if (!isDraggingGroup && (nudge || k === 'r' || k === 'q' || e.key === 'Delete' || e.key === 'Backspace')) {   // (a drag is one action by itself)
         beginAction(nudge ? 'nudge' : null);
         setTimeout(() => commitAction(), 0);   // after the main handler has run
     }
@@ -1203,30 +1532,23 @@ window.addEventListener('keydown', (e) => {
     const tag = e.target && e.target.tagName;
     if (tag === 'TEXTAREA' || tag === 'INPUT' || anyModalOpen()) return;   // don't act while typing (e.g. blueprint box) or behind a window
 
-    if (armedPrefab && (e.key === 'r' || e.key === 'R')) {
-        rotateArmedBlock();   // turns the prefab in hand
+    const key = e.key.toLowerCase();
+    const turn = key === 'r' ? 1 : key === 'q' ? -1 : 0;   // R turns clockwise, Q counter-clockwise
+    if (key === 'g') {
+        toggleSnap();
+    } else if (armedPrefab && turn) {
+        rotateArmedBlock(turn);   // turns the prefab in hand
         draw();
     } else if (armedPrefab && e.key === 'Escape') {
         setMode('select', document.getElementById('mode-select'));
-    } else if ((e.key === 'r' || e.key === 'R') && selectedStructures.length > 1) {
-        rotateSelectionGroup();   // several selected: turn them together around their common centre
+    } else if (turn && selectedStructures.length) {
+        turnSelection(turn);   // the selection turns; if that is not possible there, the turn is shown as a ghost
         draw();
-    } else if (e.key === 'r' || e.key === 'R') {
-        let step = snapMode ? 90 : 45;
-        currentRotation = (currentRotation + step) % 360;
-        if (selectedStructures.length) {
-            const origins = selectionOrigins();
-            const carried = carriedFlags(selectedStructures);
-            const oldRots = selectedStructures.map(st => st.rotation || 0);
-            selectedStructures.forEach((st, i) => { st.rotation = (oldRots[i] + step) % 360; });
-            if (tryGroupPlacement(origins, carried, 0, 0)) {
-                settleStructures();
-            } else {
-                restoreOrigins(origins);
-                selectedStructures.forEach((st, i) => { st.rotation = oldRots[i]; });
-                currentRotation = (currentRotation - step + 360) % 360;
-            }
-        }
+    } else if (turn) {
+        currentRotation = (currentRotation + (snapMode ? 90 : FREE_ROTATION_STEP) * turn + 360) % 360;   // nothing selected: the tool in hand
+        draw();
+    } else if (e.key === 'Escape' && pendingTurnShown()) {
+        pendingTurn = null;
         draw();
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedStructures.length) {
         const doomed = new Set(selectedStructures);
@@ -1237,7 +1559,7 @@ window.addEventListener('keydown', (e) => {
         draw();
     } else if (selectedStructures.length && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault();
-        let step = snapMode ? 1 : 0.25;
+        let step = snapMode ? groupStepOf(selectedStructures) : 0.25;
         let dx = 0, dy = 0;
         if (e.key === 'ArrowUp') dy = -step;
         if (e.key === 'ArrowDown') dy = step;
@@ -1443,8 +1765,7 @@ function bringSelectionToFront() {
 }
 
 function pointInStructure(st, gx, gy) {
-    let b = getStructureBounds(st);
-    return gx >= b.x && gx < b.x + b.w && gy >= b.y && gy < b.y + b.h;
+    return pointInCollider(colliderOf(st), gx, gy);
 }
 
 // Positions the dragged group at origin + (ddx, ddy). If that is blocked it slides
@@ -1452,6 +1773,41 @@ function pointInStructure(st, gx, gy) {
 function tryGroupDelta(ddx, ddy) {
     return tryGroupPlacement(groupOrigins, groupCarried, ddx, ddy);
 }
+// The group dragged by (ddx, ddy), moved on to the nearest edges around it: { dx, dy } as a drag offset, or null.
+// One object snaps along its own axes; a group snaps as the box around all of it.
+function edgeSnapGroup(ddx, ddy) {
+    if (!groupOrigins.shape) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        groupOrigins.forEach(o => {
+            const c = colliderOf({ type: o.st.type, rotation: o.st.rotation, x: o.x, y: o.y });
+            x0 = Math.min(x0, c.x); y0 = Math.min(y0, c.y); x1 = Math.max(x1, c.x + c.w); y1 = Math.max(y1, c.y + c.h);
+        });
+        groupOrigins.shape = { box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, members: new Set(groupOrigins.map(o => o.st)) };
+    }
+    let k;
+    if (groupOrigins.length === 1) {
+        const o = groupOrigins[0];
+        k = colliderOf({ type: o.st.type, rotation: o.st.rotation, x: o.x + ddx, y: o.y + ddy });
+    } else {
+        const b = groupOrigins.shape.box;
+        k = { x: b.x + ddx, y: b.y + ddy, w: b.w, h: b.h };
+    }
+    const d = edgeSnapOffset(k, groupOrigins.shape.members);
+    return d ? { dx: ddx + d.dx, dy: ddy + d.dy } : null;
+}
+
+// Turning the selection while it is being dragged: the drag carries on from the turned selection, from where the mouse is now
+function rebaseDrag() {
+    if (!isDraggingGroup) return;
+    groupOrigins = selectionOrigins();
+    groupCarried = carriedFlags(selectedStructures);
+    groupStartX = mouseCanvasX;
+    groupStartY = mouseCanvasY;
+    groupDx = 0;
+    groupDy = 0;
+    groupMoved = true;   // it is no longer a plain click
+}
+
 function moveGroupTo(ddx, ddy) {
     if (tryGroupDelta(ddx, ddy)) { groupDx = ddx; groupDy = ddy; return; }
     if (ddx !== groupDx && tryGroupDelta(ddx, groupDy)) { groupDx = ddx; return; }
@@ -1503,7 +1859,7 @@ window.addEventListener('mouseup', (e) => {
             const y0 = Math.min(marqueeStartY, marqueeEndY), y1 = Math.max(marqueeStartY, marqueeEndY);
             const hits = structures.filter(st => {
                 if (!isVisible(st)) return false;
-                const b = getStructureBounds(st);
+                const b = colliderOf(st);
                 return b.x < x1 && b.x + b.w > x0 && b.y < y1 && b.y + b.h > y0;
             });
             selectedStructures = marqueeAdditive
@@ -1918,13 +2274,13 @@ function drawStructure(s, alpha = 1.0) {
             break;
 
         case BUILDING_TYPES.SANDBAG: {
-            // a yellow bar, a third of a grid square thick, running the full length of both squares
+            // a yellow bar, a third of a grid square thick, running the full length (2 tiles), centred across the depth
             const bar = GRID_SIZE / 3;
             ctx.fillStyle = '#facc15';
-            ctx.fillRect((rw - bar) / 2, 0, bar, rh);
+            ctx.fillRect(0, (rh - bar) / 2, rw, bar);
             ctx.strokeStyle = '#ca9a04';   // slightly darker yellow
             ctx.lineWidth = 1.5;
-            ctx.strokeRect((rw - bar) / 2 + 0.75, 0.75, bar - 1.5, rh - 1.5);
+            ctx.strokeRect(0.75, (rh - bar) / 2 + 0.75, rw - 1.5, bar - 1.5);
             break;
         }
 
@@ -1984,10 +2340,19 @@ function drawStructure(s, alpha = 1.0) {
     // Raised structures get a pale outline and a small height tag ("+z", or "Htop" in Total Height mode)
     const lift = s.z || 0;
     if (lift > Z_EPS) {
-        const ex = fb.x * GRID_SIZE, ey = fb.y * GRID_SIZE;
+        // the outline follows the building's own (turned) shape; the tag, upright, sits at its corner nearest the top left
+        const a = rot * Math.PI / 180, c = Math.cos(a), sn = Math.sin(a);
+        const hw = w * GRID_SIZE / 2 - 0.5, hh = h * GRID_SIZE / 2 - 0.5;
+        const corners = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([u, v]) => [footCX + u * c - v * sn, footCY + u * sn + v * c]);
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
         ctx.lineWidth = 1;
-        ctx.strokeRect(ex + 0.5, ey + 0.5, fb.w * GRID_SIZE - 1, fb.h * GRID_SIZE - 1);
+        ctx.beginPath();
+        corners.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]));
+        ctx.closePath();
+        ctx.stroke();
+        let tl = corners[0];
+        corners.forEach(p => { if (p[0] + p[1] < tl[0] + tl[1] - 1e-6) tl = p; });
+        const ex = tl[0] - 0.5, ey = tl[1] - 0.5;
         const tag = heightTag(s);
         ctx.font = 'bold 9px sans-serif';
         ctx.textAlign = 'left';
@@ -2005,6 +2370,17 @@ function drawStructure(s, alpha = 1.0) {
 // These change on every mouse move, while the buildings underneath do not. They live on a second transparent canvas on
 // top, so a mouse move repaints only this small layer and the buildings are left alone.
 let overlayCanvas = null, octx = null;
+
+// Strokes the outline of a collision shape on the current canvas (a turned object gets its turned outline); `grow` is in pixels
+function strokeShape(k, grow = 0) {
+    if (!k.obb) { ctx.strokeRect(k.x * GRID_SIZE - grow, k.y * GRID_SIZE - grow, k.w * GRID_SIZE + 2 * grow, k.h * GRID_SIZE + 2 * grow); return; }
+    const o = k.obb;
+    ctx.save();
+    ctx.translate(o.cx * GRID_SIZE, o.cy * GRID_SIZE);
+    ctx.rotate(Math.atan2(o.s, o.c));
+    ctx.strokeRect(-o.hw * GRID_SIZE - grow, -o.hh * GRID_SIZE - grow, 2 * o.hw * GRID_SIZE + 2 * grow, 2 * o.hh * GRID_SIZE + 2 * grow);
+    ctx.restore();
+}
 let lastOverlaySignature = null;
 function drawOverlay() {
     const target = octx || ctx;                      // without an overlay canvas, draw on top of the main one as before
@@ -2032,28 +2408,39 @@ function drawOverlay() {
             ctx.lineWidth = 2.5;
             for (const s of selectedStructures) {
                 if (!(isVisible(s) || isGhost(s))) continue;
-                const b = getStructureBounds(s);
-                ctx.strokeRect(b.x * GRID_SIZE - 1, b.y * GRID_SIZE - 1, b.w * GRID_SIZE + 2, b.h * GRID_SIZE + 2);
+                strokeShape(colliderOf(s), 1);
             }
+        }
+
+        // a turn that was refused: the selection as it would stand, as a ghost with a red outline
+        const refused = selectedStructures.length ? pendingTurnShown() : null;
+        if (refused) {
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            refused.poses.forEach(p => {
+                drawStructure(p, 0.5);
+                const b = colliderOf(p);
+                x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
+            });
+            ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
+            ctx.lineWidth = 2;
+            if (refused.poses.length === 1) strokeShape(colliderOf(refused.poses[0]));
+            else ctx.strokeRect(x0 * GRID_SIZE, y0 * GRID_SIZE, (x1 - x0) * GRID_SIZE, (y1 - y0) * GRID_SIZE);
         }
 
         // Preview placement only when actively in build mode with a valid tool selected
         if (isMouseOverCanvas && (currentMode === 'build' || currentMode === 'paint') && currentTool !== null) {
             let def = BUILDABLES[currentTool];
             if (def) {
-                let px = snapMode ? Math.floor(mouseCanvasX) : mouseCanvasX;
-                let py = snapMode ? Math.floor(mouseCanvasY) : mouseCanvasY;
-                let tempObj = { type: currentTool, rotation: currentRotation, x: px, y: py };
-                let b = getStructureBounds(tempObj);
-                if (b.x >= 0 && b.x + b.w <= COLS && b.y >= 0 && b.y + b.h <= ROWS) {
-                    const sup = placementSupport(b.x, b.y, b.w, b.h, currentTool);
+                const aim = aimTool(mouseCanvasX, mouseCanvasY), tempObj = aim.obj, sup = aim.sup;
+                const k = colliderOf(tempObj);
+                if (k.x >= 0 && k.x + k.w <= COLS && k.y >= 0 && k.y + k.h <= ROWS) {
                     tempObj.z = sup.ok ? sup.z : 0;
                     drawStructure(tempObj, 0.5);
                     if (!sup.ok || !isZVisible(sup.z) || fobBlocked(currentTool)) {
                         // red outline: it cannot be placed here
                         ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
                         ctx.lineWidth = 2;
-                        ctx.strokeRect(b.x * GRID_SIZE, b.y * GRID_SIZE, b.w * GRID_SIZE, b.h * GRID_SIZE);
+                        strokeShape(k);
                     }
                 }
             }
@@ -2065,14 +2452,14 @@ function drawOverlay() {
             const vx0 = -panX / scale / GRID_SIZE - 2, vx1 = (overlayCanvas ? overlayCanvas.width - panX : canvas.width - panX) / scale / GRID_SIZE + 2;
             const vy0 = -panY / scale / GRID_SIZE - 2, vy1 = (overlayCanvas ? overlayCanvas.height - panY : canvas.height - panY) / scale / GRID_SIZE + 2;
             r.sorted.forEach(st => {
-                const b = getStructureBounds(st);
+                const b = colliderOf(st);
                 if (b.x + b.w < vx0 || b.x > vx1 || b.y + b.h < vy0 || b.y > vy1) return;   // off screen
                 drawStructure(st, 0.5);
             });
             if (!r.ok) {
                 let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
                 r.news.forEach(st => {
-                    const b = getStructureBounds(st);
+                    const b = colliderOf(st);
                     x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
                 });
                 ctx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
@@ -2180,7 +2567,7 @@ function draw() {
 
     const cullX0 = viewX0 / GRID_SIZE - 2, cullX1 = viewX1 / GRID_SIZE + 2, cullY0 = viewY0 / GRID_SIZE - 2, cullY1 = viewY1 / GRID_SIZE + 2;
     sortedStructures.forEach(s => {
-        const cb = getStructureBounds(s);   // skip structures that are completely off screen
+        const cb = colliderOf(s);   // skip structures that are completely off screen
         if (cb.x + cb.w < cullX0 || cb.x > cullX1 || cb.y + cb.h < cullY0 || cb.y > cullY1) return;
         drawStructure(s, isGhost(s) ? GHOST_ALPHA : 1.0);
     });
@@ -2333,12 +2720,18 @@ function imageTitle(layer) {
     return layer ? name + ' - Layer ' + layer : name;
 }
 
+// The 3D picture shows the layers that are switched on in the 3D window; the title names them unless all are shown
+function imageTitle3d(shownLayers, allLayers) {
+    if (shownLayers.length === allLayers.length) return imageTitle(null);
+    return imageTitle(null) + ' - Layer' + (shownLayers.length > 1 ? 's ' : ' ') + shownLayers.join(', ');
+}
+
 // Map area in whole tiles: everything placed (all layers) plus a margin, kept inside the grid
 function imageBounds(withFob) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const grow = r => { x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y); x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h); };
     structures.forEach(s => {
-        grow(getStructureBounds(s));
+        grow(colliderOf(s));
         if (withFob && s.type === BUILDING_TYPES.FOB_CENTER) grow(fobAreaRect(s));
     });
     x0 = Math.max(0, Math.floor(x0 - IMG_MARGIN_TILES));
@@ -2351,12 +2744,21 @@ function imageBounds(withFob) {
 // Works out one layout for all the images of an export, so that they have the same size and scale
 function planImages(opts) {
     if (!structures.length) return null;
-    const bounds = imageBounds(opts.fob);
-    const layers = opts.perLayer ? imageLayers() : [null];
-    const jobs = layers.map(k => {
-        const shown = k === null ? structures : structures.filter(s => layerOfStructure(s) === k);
-        return { layer: k, title: imageTitle(k), shown, summary: summarize(shown) };
-    });
+    const picture = opts.picture || null;   // the 3D view as a picture, in place of the plan
+    let bounds = null, jobs;
+    if (picture) {
+        const visible = v3VisibleStructures();
+        if (!visible.length) return null;
+        const all = imageLayers(), shownLayers = all.filter(l => visible.some(s => layerOfStructure(s) === l));
+        jobs = [{ layer: null, partial: visible.length < structures.length, title: imageTitle3d(shownLayers, all), shown: visible, summary: summarize(visible) }];
+    } else {
+        bounds = imageBounds(opts.fob);
+        const layers = opts.perLayer ? imageLayers() : [null];
+        jobs = layers.map(k => {
+            const shown = k === null ? structures : structures.filter(s => layerOfStructure(s) === k);
+            return { layer: k, partial: k !== null, title: imageTitle(k), shown, summary: summarize(shown) };
+        });
+    }
 
     const m = document.createElement('canvas').getContext('2d');
     const width = (font, text) => { m.font = font; return m.measureText(text).width; };
@@ -2367,7 +2769,7 @@ function planImages(opts) {
     // Pallets and trips are for the whole base, whichever layer an image shows
     const lg = logistics(summarize(structures).total);
     const palletItems = opts.pallets ? [['Pallets needed', lg.pallets], ['Trips with Lakota', lg.lakota], ['Trips with Ural', lg.ural]] : [];
-    const palletPrefix = j => (j.layer !== null ? 'Whole base:  ' : '');
+    const palletPrefix = j => (j.partial ? 'Whole base:  ' : '');
     const palletWidth = j => palletItems.length ? width(F.palletLabel, palletPrefix(j)) + palletItems.reduce((t, [l, v], i) => t + (i ? 22 : 0) + width(F.palletLabel, l) + 6 + width(F.palletValue, String(v)), 0) : 0;
     const brandW = IMG_ICON_PX + 10 + width(F.cost, IMG_BRAND_NAME);   // icon and app name at the top left
     const headerParts = [];   // per image: the title's width and the width of what sits at the top right
@@ -2394,8 +2796,8 @@ function planImages(opts) {
     const gap = 24;
     const fixedW = IMG_PAD * 2 + (list ? gap + list.w : 0);
     const headerH = opts.pallets ? IMG_HEADER_H_PALLETS : IMG_HEADER_H;
-    const px = Math.max(4, Math.floor(Math.min(IMG_TILE_PX, (opts.maxSide - fixedW) / bounds.w, (opts.maxSide - IMG_PAD * 2 - headerH) / bounds.h)));
-    const mapW = bounds.w * px, mapH = bounds.h * px;
+    const px = picture ? 0 : Math.max(4, Math.floor(Math.min(IMG_TILE_PX, (opts.maxSide - fixedW) / bounds.w, (opts.maxSide - IMG_PAD * 2 - headerH) / bounds.h)));
+    const mapW = picture ? picture.width : bounds.w * px, mapH = picture ? picture.height : bounds.h * px;
     // The title is centred over the map (but never starts left of the margin); the header must leave room for it and for the top right block
     // (and the title never runs into the app name at the top left)
     const titleCentre = p => Math.max(mapW / 2, brandW + 32 + p.titleW / 2);   // distance of the title's centre from the left margin
@@ -2485,7 +2887,7 @@ function renderImage(job, plan) {
             g.fillText(label, x, y);
             x -= g.measureText(label).width + (i ? 22 : 0);
         }
-        if (job.layer !== null) {
+        if (job.partial) {
             g.fillStyle = '#94a3b8';
             g.fillText('Whole base:  ', x, y);
         }
@@ -2493,50 +2895,54 @@ function renderImage(job, plan) {
 
     // The map: background and grid like the app, then the structures through the game's own drawing code
     const mx = IMG_PAD, my = IMG_PAD + plan.headerH;
-    const s = px / GRID_SIZE;
-    g.save();
-    g.beginPath();
-    g.rect(mx, my, mapW, mapH);
-    g.clip();
-    g.translate(mx, my);
-    g.scale(s, s);
-    g.translate(-bounds.x * GRID_SIZE, -bounds.y * GRID_SIZE);
-    g.fillStyle = '#161922';
-    g.fillRect(bounds.x * GRID_SIZE, bounds.y * GRID_SIZE, bounds.w * GRID_SIZE, bounds.h * GRID_SIZE);
-    const gridPath = step => {
+    if (opts.picture) {
+        g.drawImage(opts.picture, mx, my);
+    } else {
+        const s = px / GRID_SIZE;
+        g.save();
         g.beginPath();
-        for (let x = Math.ceil(bounds.x / step) * step; x <= bounds.x + bounds.w; x += step) { g.moveTo(x * GRID_SIZE, bounds.y * GRID_SIZE); g.lineTo(x * GRID_SIZE, (bounds.y + bounds.h) * GRID_SIZE); }
-        for (let y = Math.ceil(bounds.y / step) * step; y <= bounds.y + bounds.h; y += step) { g.moveTo(bounds.x * GRID_SIZE, y * GRID_SIZE); g.lineTo((bounds.x + bounds.w) * GRID_SIZE, y * GRID_SIZE); }
-        g.stroke();
-    };
-    g.strokeStyle = '#282f3f'; g.lineWidth = 1; gridPath(1);
-    g.strokeStyle = '#3b475c'; g.lineWidth = 1.5; gridPath(5);
-    g.strokeStyle = '#64748b'; g.lineWidth = 2.5; g.strokeRect(0, 0, COLS * GRID_SIZE, ROWS * GRID_SIZE);
+        g.rect(mx, my, mapW, mapH);
+        g.clip();
+        g.translate(mx, my);
+        g.scale(s, s);
+        g.translate(-bounds.x * GRID_SIZE, -bounds.y * GRID_SIZE);
+        g.fillStyle = '#161922';
+        g.fillRect(bounds.x * GRID_SIZE, bounds.y * GRID_SIZE, bounds.w * GRID_SIZE, bounds.h * GRID_SIZE);
+        const gridPath = step => {
+            g.beginPath();
+            for (let x = Math.ceil(bounds.x / step) * step; x <= bounds.x + bounds.w; x += step) { g.moveTo(x * GRID_SIZE, bounds.y * GRID_SIZE); g.lineTo(x * GRID_SIZE, (bounds.y + bounds.h) * GRID_SIZE); }
+            for (let y = Math.ceil(bounds.y / step) * step; y <= bounds.y + bounds.h; y += step) { g.moveTo(bounds.x * GRID_SIZE, y * GRID_SIZE); g.lineTo((bounds.x + bounds.w) * GRID_SIZE, y * GRID_SIZE); }
+            g.stroke();
+        };
+        g.strokeStyle = '#282f3f'; g.lineWidth = 1; gridPath(1);
+        g.strokeStyle = '#3b475c'; g.lineWidth = 1.5; gridPath(5);
+        g.strokeStyle = '#64748b'; g.lineWidth = 2.5; g.strokeRect(0, 0, COLS * GRID_SIZE, ROWS * GRID_SIZE);
 
-    if (opts.fob) {
-        job.shown.filter(st => st.type === BUILDING_TYPES.FOB_CENTER).forEach(fob => {
-            const a = fobAreaRect(fob);
-            g.save();
-            g.strokeStyle = 'rgba(245, 158, 11, 0.75)';
-            g.lineWidth = 2 / s;
-            g.setLineDash([12 / s, 8 / s]);
-            g.strokeRect(a.x * GRID_SIZE, a.y * GRID_SIZE, a.w * GRID_SIZE, a.h * GRID_SIZE);
-            g.restore();
-        });
-    }
+        if (opts.fob) {
+            job.shown.filter(st => st.type === BUILDING_TYPES.FOB_CENTER).forEach(fob => {
+                const a = fobAreaRect(fob);
+                g.save();
+                g.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+                g.lineWidth = 2 / s;
+                g.setLineDash([12 / s, 8 / s]);
+                g.strokeRect(a.x * GRID_SIZE, a.y * GRID_SIZE, a.w * GRID_SIZE, a.h * GRID_SIZE);
+                g.restore();
+            });
+        }
 
-    // One image per layer shows that layer, with the layers below it faint when the app's "lower layers" option is on
-    const ghost = job.layer !== null && ghostLower;
-    const drawn = structures.filter(st => job.layer === null || layerOfStructure(st) === job.layer || (ghost && layerOfStructure(st) < job.layer))
-        .sort((a, b) => ((a.z || 0) - (b.z || 0)) || (getLayerPriority(a.type) - getLayerPriority(b.type)));
-    const mainCtx = ctx;
-    ctx = g;                                   // drawStructure draws on the global ctx
-    try {
-        drawn.forEach(st => drawStructure(st, job.layer !== null && layerOfStructure(st) < job.layer ? GHOST_ALPHA : 1.0));
-    } finally {
-        ctx = mainCtx;
+        // One image per layer shows that layer, with the layers below it faint when the app's "lower layers" option is on
+        const ghost = job.layer !== null && ghostLower;
+        const drawn = structures.filter(st => job.layer === null || layerOfStructure(st) === job.layer || (ghost && layerOfStructure(st) < job.layer))
+            .sort((a, b) => ((a.z || 0) - (b.z || 0)) || (getLayerPriority(a.type) - getLayerPriority(b.type)));
+        const mainCtx = ctx;
+        ctx = g;                                   // drawStructure draws on the global ctx
+        try {
+            drawn.forEach(st => drawStructure(st, job.layer !== null && layerOfStructure(st) < job.layer ? GHOST_ALPHA : 1.0));
+        } finally {
+            ctx = mainCtx;
+        }
+        g.restore();
     }
-    g.restore();
     g.strokeStyle = '#334155';
     g.lineWidth = 1;
     g.strokeRect(mx - 0.5, my - 0.5, mapW + 1, mapH + 1);
@@ -2589,17 +2995,32 @@ function imageOptions(maxSide) {
         list: document.getElementById('img-list').checked,
         pallets: document.getElementById('img-pallets').checked,
         fob: document.getElementById('img-fob').checked,
-        perLayer: document.getElementById('img-layers').checked && imageLayers().length > 1,
+        perLayer: !image3d && document.getElementById('img-layers').checked && imageLayers().length > 1,
+        picture: image3d,
         maxSide: maxSide || IMG_MAX_SIDE
     };
 }
 
-function openImageModal() {
+// The 3D picture being exported (null for the flat plan). It is taken when the window opens, so it shows the view as it was then.
+let image3d = null;
+const IMG_3D_WIDTH = 1920;   // width of the 3D picture in pixels
+
+function openImageModal(picture = null) {
+    image3d = picture;
+    document.getElementById('img-heading').textContent = picture ? 'Export 3D view as image' : 'Export blueprint as image';
+    document.getElementById('img-fob-row').style.display = picture ? 'none' : '';   // the 3D window decides the outline and the layers
+    document.getElementById('img-layers-row').style.display = picture ? 'none' : '';
+    setStatus('img-status', '');
     document.getElementById('imageModal').style.display = 'flex';
     refreshImagePreview();
 }
 
+function openImageModal3d() {
+    openImageModal(v3Capture(IMG_3D_WIDTH));
+}
+
 function closeImageModal() {
+    image3d = null;
     document.getElementById('imageModal').style.display = 'none';
 }
 
@@ -2616,7 +3037,7 @@ function refreshImagePreview() {
     pc.fillRect(0, 0, preview.width, preview.height);   // the preview is always the same size; the image is fitted inside it
     const plan = planImages(imageOptions());
     if (!plan) {
-        info.textContent = 'Nothing to export yet. Place some structures first.';
+        info.textContent = image3d && structures.length ? 'Nothing to export: every layer is hidden in the 3D window.' : 'Nothing to export yet. Place some structures first.';
         button.disabled = true;
         return;
     }
@@ -2634,13 +3055,14 @@ async function downloadBlueprintImages() {
     const plan = planImages(imageOptions());
     if (!plan) return;
     const button = document.getElementById('img-download');
+    setStatus('img-status', '');
     button.disabled = true;
     try {
         for (let i = 0; i < plan.jobs.length; i++) {
             const job = plan.jobs[i];
             const blob = await new Promise(res => renderImage(job, plan).toBlob(res, 'image/png'));
-            if (!blob) { alert('The image could not be created. The base may be too large.'); break; }
-            saveBlob(blob, fileBaseName() + (job.layer ? ' - Layer ' + job.layer : '') + '.png');
+            if (!blob) { setStatus('img-status', 'The image could not be created. The base may be too large.', true); return; }
+            saveBlob(blob, fileBaseName() + (job.layer ? ' - Layer ' + job.layer : '') + (image3d ? ' - 3D' : '') + '.png');
             if (i < plan.jobs.length - 1) await new Promise(r => setTimeout(r, 400));   // browsers ask before allowing a burst of downloads
         }
         closeImageModal();
@@ -2650,10 +3072,37 @@ async function downloadBlueprintImages() {
 }
 
 document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && document.getElementById('imageModal').style.display === 'flex') closeImageModal();
+    if (e.key === 'Escape' && document.getElementById('imageModal').style.display === 'flex') {
+        closeImageModal();
+        e.stopImmediatePropagation();   // the 3D window behind it stays open
+    }
 });
 
-// ---- Confirmation window (in place of the browser's own pop-up) ----
+// ---- Status lines and the notice window (in place of the browser's own pop-ups) ----
+// A status line is a small text under a window's buttons (an element with class prefab-status); isError colours it red.
+function setStatus(id, text, isError = false) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = text || '';
+    el.classList.toggle('error', !!isError);
+}
+
+function showNotice(title, text) {
+    document.getElementById('notice-title').textContent = title;
+    document.getElementById('notice-text').textContent = text;
+    document.getElementById('noticeModal').style.display = 'flex';
+    document.getElementById('notice-ok').focus();
+}
+
+function closeNotice() {
+    document.getElementById('noticeModal').style.display = 'none';
+}
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && document.getElementById('noticeModal').style.display === 'flex') closeNotice();
+});
+
+// ---- Confirmation window ----
 let confirmAction = null;
 
 function askConfirm(title, text, okLabel, onConfirm) {
@@ -2694,6 +3143,7 @@ function clearGrid() {
 function openExportModal() {
     const data = JSON.stringify({ name: getBlueprintName(), structures: structures }, null, 2);
     document.getElementById('blueprintCode').value = data;
+    setStatus('blueprint-status', '');
     document.getElementById('exportModal').style.display = 'flex';
 }
 
@@ -2712,7 +3162,7 @@ function withHeights(list) {
         list.forEach(s => {
             if (typeof s.z !== 'number') {
                 const b = getStructureBounds(s);
-                const sup = placementSupport(b.x, b.y, b.w, b.h, s.type);
+                const sup = placementSupport(b.x, b.y, b.w, b.h, s.type, null, s.rotation);
                 s.z = sup.ok ? sup.z : 0;
             }
             placed.push(s);
@@ -2731,9 +3181,10 @@ function loadBlueprintText(text) {
         // New format: { name, structures }. Older blueprints are a plain list of structures.
         const list = Array.isArray(parsed) ? parsed
             : (parsed && Array.isArray(parsed.structures) ? parsed.structures : null);
-        if (!list) { alert('Invalid blueprint format.'); return false; }
+        if (!list) { setStatus('blueprint-status', 'Invalid blueprint format.', true); return false; }
         // Keep only entries the designer knows how to place and draw
-        const valid = list.filter(o => o && BUILDABLES[o.type] && Number.isFinite(o.x) && Number.isFinite(o.y));
+        const valid = list.filter(o => o && BUILDABLES[o.type] && Number.isFinite(o.x) && Number.isFinite(o.y))
+            .map(tidyPose);   // slivers left by turning are cleaned off: a position within 0.002 of a quarter tile is that quarter tile
         const kept = keepFirstFob(valid);
         const droppedFobs = valid.length - kept.length;
         beginAction();
@@ -2745,10 +3196,10 @@ function loadBlueprintText(text) {
         draw();
         commitAction();
         closeExportModal();
-        if (droppedFobs) alert('This blueprint had ' + (droppedFobs + 1) + ' FOBs. Only the first one was kept.');
+        if (droppedFobs) showNotice('Blueprint loaded', 'This blueprint had ' + (droppedFobs + 1) + ' FOBs. Only the first one was kept.');
         return true;
     } catch (e) {
-        alert('Error parsing JSON blueprint code.');
+        setStatus('blueprint-status', 'Error parsing JSON blueprint code.', true);
         console.error("loadBlueprintText: Error parsing JSON blueprint code", e);
         return false;
     }
@@ -2790,9 +3241,10 @@ function chooseBlueprintFile() {
 function onBlueprintFileChosen(input) {
     const file = input.files && input.files[0];
     if (!file) return;
+    setStatus('blueprint-status', '');
     const reader = new FileReader();
     reader.onload = () => loadBlueprintText(String(reader.result));
-    reader.onerror = () => alert('Could not read that file.');
+    reader.onerror = () => setStatus('blueprint-status', 'Could not read that file.', true);
     reader.readAsText(file);
 }
 
@@ -2856,7 +3308,8 @@ function prefabFromBlueprintText(text, fallbackName) {
     try { parsed = JSON.parse(text); } catch (e) { return { error: 'not valid JSON' }; }
     const list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.structures) ? parsed.structures : null);
     if (!list) return { error: 'not a blueprint' };
-    const valid = list.filter(o => o && BUILDABLES[o.type] && Number.isFinite(o.x) && Number.isFinite(o.y));
+    const valid = list.filter(o => o && BUILDABLES[o.type] && Number.isFinite(o.x) && Number.isFinite(o.y))
+            .map(tidyPose);   // slivers left by turning are cleaned off: a position within 0.002 of a quarter tile is that quarter tile
     if (!valid.length) return { error: 'no structures in it' };
     if (valid.length > PREFAB_MAX_ITEMS) return { error: 'too many structures' };
     const kept = keepFirstFob(valid);
@@ -2875,7 +3328,7 @@ function prefabFromBlueprintText(text, fallbackName) {
     // measure from the block's own corner (a whole tile, so grid-aligned items stay on the grid)
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     items.forEach(it => {
-        const b = getStructureBounds(it);
+        const b = colliderOf(it);
         x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
     });
     x0 = Math.floor(x0 + 1e-6); y0 = Math.floor(y0 + 1e-6);
@@ -2893,12 +3346,7 @@ function prefabFromBlueprintText(text, fallbackName) {
 
 // ---- The list in the Prefabs tab ----
 function setPrefabStatus(text, isError) {
-    ['prefab-status', 'prefab-io-status'].forEach(id => {   // under the list, and in the Import / Export window
-        const el = document.getElementById(id);
-        if (!el) return;
-        el.textContent = text || '';
-        el.classList.toggle('error', !!isError);
-    });
+    ['prefab-status', 'prefab-io-status'].forEach(id => setStatus(id, text, isError));   // under the list, and in the Import / Export window
 }
 
 function renderPrefabs() {
@@ -2961,7 +3409,7 @@ function openPrefabNameModal() {
     if (prefabs.length >= PREFAB_MAX_COUNT) { setPrefabStatus('The prefab list is full.', true); return; }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     selectedStructures.forEach(st => {
-        const b = getStructureBounds(st);
+        const b = colliderOf(st);
         x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h);
     });
     x0 = Math.floor(x0 + 1e-6); y0 = Math.floor(y0 + 1e-6);   // a whole tile, so grid-aligned items stay on the grid
@@ -3041,17 +3489,22 @@ function clearArmedPrefab() {
     renderPrefabs();
 }
 
-// R turns the prefab in hand a quarter turn clockwise, about the block's top-left corner, then back to that corner
-function rotateArmedBlock() {
+// R (Q) turns the prefab in hand clockwise (counter-clockwise), a quarter turn with Grid Mode on and FREE_ROTATION_STEP without, about the block's top-left corner, then back to that corner.
+// Every piece's centre turns about the corner, and the piece's own angle goes up by 90.
+function rotateArmedBlock(dir = 1, angleOverride = null) {   // dir 1: clockwise, -1: counter-clockwise; or turn by exactly `angleOverride` degrees
     if (!armedBlock) return;
+    const angle = angleOverride !== null ? angleOverride : (snapMode ? 90 : FREE_ROTATION_STEP) * dir, T = turnOf(angle);   // a quarter turn with Grid Mode on, 15 degrees without
     const turned = armedBlock.items.map(it => {
-        const b = getStructureBounds(it);
-        return Object.assign({}, it, { rotation: ((it.rotation || 0) + 90) % 360, x: -(b.y + b.h), y: b.x });
+        const b = getStructureBounds(it), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        const rotation = round9(((it.rotation || 0) + angle + 360) % 360);
+        const nb = getStructureBounds({ type: it.type, rotation: rotation, x: 0, y: 0 });   // its footprint box after the turn
+        return Object.assign({}, it, { rotation: rotation, x: cx * T.c - cy * T.s - nb.w / 2, y: cx * T.s + cy * T.c - nb.h / 2 });
     });
-    const x0 = Math.min(...turned.map(it => it.x)), y0 = Math.min(...turned.map(it => it.y));
-    const round = v => Math.round(v * 1000) / 1000;
-    turned.forEach(it => { it.x = round(it.x - x0); it.y = round(it.y - y0); });
-    armedBlock = { uid: ++blockSerial, x0: 0, y0: 0, w: armedBlock.h, h: armedBlock.w, items: turned };
+    const boxes = turned.map(colliderOf);
+    const x0 = Math.min(...boxes.map(b => b.x)), y0 = Math.min(...boxes.map(b => b.y));
+    const x1 = Math.max(...boxes.map(b => b.x + b.w)), y1 = Math.max(...boxes.map(b => b.y + b.h));
+    turned.forEach(it => { it.x = round9(it.x - x0); it.y = round9(it.y - y0); });
+    armedBlock = { uid: ++blockSerial, x0: 0, y0: 0, w: round9(x1 - x0), h: round9(y1 - y0), items: turned };
 }
 
 // The trial placement for the preview. It only has to be worked out again when something it depends on has changed:
@@ -3062,7 +3515,7 @@ function previewArmedBlock() {
     const aimX = mouseCanvasX - armedBlock.w / 2, aimY = mouseCanvasY - armedBlock.h / 2;
     let fingerprint = structures.length;   // a cheap summary of the map: any edit, move or undo changes it
     for (const s of structures) fingerprint = (fingerprint * 31 + s.x * 7 + s.y * 13 + (s.z || 0) * 17 + (s.rotation || 0) + s.type.length) % 1e9;
-    const key = [armedBlock.uid, snapMode ? Math.round(aimX) : aimX, snapMode ? Math.round(aimY) : aimY, fingerprint,
+    const key = [armedBlock.uid, snapMode ? snapTo(aimX, blockStepOf(armedBlock)) : aimX, snapMode ? snapTo(aimY, blockStepOf(armedBlock)) : aimY, fingerprint,
         snapMode, allowOverlap, viewLayer, layerViewOnly, fobCount()].join('|');
     const hit = previewCache.find(c => c.key === key);
     if (hit) return hit.result;
