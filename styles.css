@@ -335,6 +335,12 @@ sidebar {
     gap: 6px;
 }
 
+/* The mode buttons under the building list: three settings in the left column, three tools in the right one */
+.sidebar-fixed .tool-grid {
+    grid-template-rows: repeat(3, auto);
+    grid-auto-flow: column;
+}
+
 .tool-btn {
     background: #212630;
     border: 1px solid var(--panel-border);
