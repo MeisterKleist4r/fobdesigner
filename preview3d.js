@@ -69,9 +69,9 @@ const V3_SHAPES = {
         { x: [0, 1], d: [0, 1], y: [0, 0.5] },
         { x: [0, 1], d: [0, 0.5], y: [0.5, 3] }
     ],
-    // The footprint is 1 wide and 2 deep: a 2 long, 0.33 thick, 1 tall bag wall, centred across the width
+    // The footprint is 2 wide and 0.5 deep: a 2 long, 0.33 thick, 1 tall bag wall, centred across the depth
     [BUILDING_TYPES.SANDBAG]: [
-        { x: [0.335, 0.665], d: [0, 2], y: [0, 1] }
+        { x: [0, 2], d: [0.085, 0.415], y: [0, 1] }
     ],
     // The footprint is 4 wide and 1 deep: two sandbag walls (2 long, 0.33 thick) end to end, centred across the depth, 2 tall
     [BUILDING_TYPES.GATE]: [
@@ -560,6 +560,26 @@ function v3Fit() {
     view3d.zoom = 1;
 }
 
+// The current view drawn again at the given width (the canvas keeps its aspect), as a plain 2D canvas.
+// The buffer is read straight after drawing, then the canvas goes back to its own size.
+function v3Capture(width) {
+    const canvas = view3d.gl.canvas, w0 = canvas.width, h0 = canvas.height;
+    const h = Math.max(1, Math.round(width * h0 / w0));
+    canvas.width = width; canvas.height = h;
+    v3Render();
+    const out = document.createElement('canvas');
+    out.width = width; out.height = h;
+    out.getContext('2d').drawImage(canvas, 0, 0);
+    canvas.width = w0; canvas.height = h0;
+    v3Request();
+    return out;
+}
+
+// The layers shown in the 3D window (none hidden: every layer)
+function v3VisibleStructures() {
+    return structures.filter(s => !v3HiddenLayers.has(layerOfStructure(s)));
+}
+
 function resetView3d() {
     view3d.yaw = V3_ISO_YAW; view3d.pitch = V3_ISO_PITCH;
     v3Fit();
@@ -597,7 +617,7 @@ function syncLayerChecks3d() {
 function rebuildScene3d(opening = false) {
     if (opening) syncLayerChecks3d();
     const opts = view3dOptions();
-    const list = structures.filter(s => !v3HiddenLayers.has(layerOfStructure(s)));
+    const list = v3VisibleStructures();
     view3d.scene = buildScene3d(list, opts);
     ['tris', 'ground', 'groundLines', 'lines'].forEach(k => v3Upload(k, view3d.scene[k]));
     if (opening) v3Fit();
@@ -617,7 +637,7 @@ function openView3d() {
     if (!view3d.gl) {
         let ok = false;
         try { ok = v3Init(canvas); } catch (err) { console.error("openView3d: Error opening 3D view", err); }
-        if (!ok) { alert('3D preview needs WebGL, which this browser does not offer.'); return; }
+        if (!ok) { showNotice('3D preview not available', 'The 3D preview needs WebGL, which this browser does not offer.'); return; }
         wireView3d(canvas);
     }
     document.getElementById('view3dModal').style.display = 'flex';
@@ -669,6 +689,7 @@ function wireView3d(canvas) {
 
     document.addEventListener('keydown', e => {
         if (document.getElementById('view3dModal').style.display !== 'flex') return;
+        if (document.getElementById('imageModal').style.display === 'flex') return;   // the image window on top has the keys
         if (e.key === 'Escape') { closeView3d(); return; }
         const key = e.key.toLowerCase();
         if (key in v3Keys && !e.ctrlKey && !e.metaKey && !e.altKey) {
