@@ -48,13 +48,13 @@
 
             <div class="sidebar-fixed">
             <div class="tool-grid">
-                <button class="tool-btn active" id="btn-snap" onclick="toggleSnap()">
-                    <span class="tool-name">📌 Snap Mode</span>
-                    <span class="tool-cost" id="snap-status">Enabled (Grid)</span>
-                </button>
                 <button class="tool-btn active" id="btn-overlap" onclick="toggleOverlap()">
                     <span class="tool-name">🧱 Stack Mode</span>
                     <span class="tool-cost" id="overlap-status">Enabled (Stackable)</span>
+                </button>
+                <button class="tool-btn active" id="btn-snap" onclick="toggleSnap()">
+                    <span class="tool-name">📌 Grid Mode</span>
+                    <span class="tool-cost" id="snap-status">Enabled (Snap to grid)</span>
                 </button>
                 <button class="tool-btn" id="btn-layerview" onclick="toggleLayerView()">
                     <span class="tool-name">🗂️ Layer View</span>
@@ -99,9 +99,10 @@
                         <tr><td><kbd>Ctrl</kbd> <kbd>Y</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd></td><td>Redo</td></tr>
                         <tr><td><kbd>Ctrl</kbd> <kbd>C</kbd></td><td>Copy the selection</td></tr>
                         <tr><td><kbd>Ctrl</kbd> <kbd>V</kbd></td><td>Paste at the mouse cursor</td></tr>
-                        <tr><td><kbd>R</kbd></td><td>Rotate the selection, or the object you are about to place</td></tr>
+                        <tr><td><kbd>R</kbd> <kbd>Q</kbd></td><td>Rotate the selection, or the object you are about to place, clockwise (<kbd>R</kbd>) or counter-clockwise (<kbd>Q</kbd>)</td></tr>
+                        <tr><td><kbd>G</kbd></td><td>Switch Grid Mode on or off</td></tr>
                         <tr><td><kbd>Del</kbd> or <kbd>Backspace</kbd></td><td>Delete the selection</td></tr>
-                        <tr><td><kbd>&larr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&rarr;</kbd></td><td>Move the selection (1 tile with Snap, &frac14; tile without)</td></tr>
+                        <tr><td><kbd>&larr;</kbd> <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>&rarr;</kbd></td><td>Move the selection (1 tile with Grid Mode, &frac14; tile without)</td></tr>
                         <tr><td><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></td><td>Move the camera up, left, down, right (hold to keep moving)</td></tr>
                         <tr><td><kbd>Esc</kbd></td><td>Close menus and this panel</td></tr>
                     </table>
@@ -178,6 +179,7 @@
                 <button class="btn" style="flex:1;" onclick="downloadBlueprint()">Download .json</button>
                 <button class="btn" style="flex:1;" onclick="chooseBlueprintFile()">Load from file</button>
             </div>
+            <div class="prefab-status" id="blueprint-status" role="status"></div>
             <div style="display: flex; gap: 10px;">
                 <button class="btn btn-primary" style="flex:1;" onclick="importBlueprint()">Import Blueprint</button>
                 <button class="btn btn-cancel" style="flex:1;" onclick="closeExportModal()">Cancel</button>
@@ -195,6 +197,7 @@
             <div class="view3d-stage"><canvas id="v3-canvas" width="1140" height="630"></canvas></div>
             <div style="display: flex; gap: 10px;">
                 <button class="btn" style="flex:1;" onclick="resetView3d()">Reset view</button>
+                <button class="btn" id="v3-export" style="flex:1;" onclick="openImageModal3d()">Export Image</button>
                 <button class="btn btn-cancel" style="flex:1;" onclick="closeView3d()">Close</button>
             </div>
         </div>
@@ -203,18 +206,28 @@
     <!-- Export Image Modal -->
     <div class="modal" id="imageModal">
         <div class="modal-content image-modal">
-            <h3>Export blueprint as image</h3>
+            <h3 id="img-heading">Export blueprint as image</h3>
             <label class="check-row"><input type="checkbox" id="img-cost" checked onchange="refreshImagePreview()"> Include total cost in build supplies</label>
             <label class="check-row"><input type="checkbox" id="img-list" checked onchange="refreshImagePreview()"> Include list of all structures</label>
             <label class="check-row"><input type="checkbox" id="img-pallets" checked onchange="refreshImagePreview()"> Include pallets needed and trips</label>
-            <label class="check-row"><input type="checkbox" id="img-fob" onchange="refreshImagePreview()"> Include the dashed FOB outline (81 x 81 tiles)</label>
-            <label class="check-row"><input type="checkbox" id="img-layers" onchange="refreshImagePreview()"> Export every layer as a separate image<span id="img-layers-note" class="legend"></span></label>
+            <label class="check-row" id="img-fob-row"><input type="checkbox" id="img-fob" onchange="refreshImagePreview()"> Include the dashed FOB outline (81 x 81 tiles)</label>
+            <label class="check-row" id="img-layers-row"><input type="checkbox" id="img-layers" onchange="refreshImagePreview()"> Export every layer as a separate image<span id="img-layers-note" class="legend"></span></label>
             <div class="legend" id="img-info"></div>
+            <div class="prefab-status" id="img-status" role="status"></div>
             <div class="image-preview"><canvas id="img-preview" width="1140" height="630"></canvas></div>
             <div style="display: flex; gap: 10px;">
                 <button class="btn btn-primary" id="img-download" style="flex:1;" onclick="downloadBlueprintImages()">Download PNG</button>
                 <button class="btn btn-cancel" style="flex:1;" onclick="closeImageModal()">Cancel</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Notice Modal (a message that needs reading; in place of the browser's own pop-up) -->
+    <div class="modal" id="noticeModal" onmousedown="if (event.target === this) closeNotice()">
+        <div class="modal-content confirm-modal" role="alertdialog" aria-labelledby="notice-title" aria-describedby="notice-text">
+            <h3 id="notice-title"></h3>
+            <p class="legend" id="notice-text"></p>
+            <button class="btn btn-primary" id="notice-ok" onclick="closeNotice()">OK</button>
         </div>
     </div>
 </body>
